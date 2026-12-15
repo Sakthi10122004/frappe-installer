@@ -706,6 +706,109 @@ ui_select() {
   fi
 }
 
+# ui_multiselect PROMPT OPTION... — let the user tick any number of options;
+# echo their indices (1-based, space-separated; empty for none). OPTION is
+# "Title|Description". On a terminal: ↑/↓ move, space ticks, a ticks all,
+# enter confirms. Otherwise: type numbers ("1 3 5" or "1,3,5").
+ui_multiselect() {
+  local prompt="$1"; shift
+  local -a options=("$@")
+  local n="${#options[@]}"
+  if [[ "${NON_INTERACTIVE}" -eq 1 || "${n}" -eq 0 ]]; then
+    echo ""
+    return 0
+  fi
+
+  if ! _ui_rich_prompts; then
+    {
+      ui_blank
+      ui_line "  ${C_BOLD}${prompt}${C_RESET}"
+      ui_blank
+      local i=1 opt
+      for opt in "${options[@]}"; do
+        if [[ "${opt}" == *"|"* ]]; then
+          ui_line "  ${C_CYAN}[${i}]${C_RESET} ${opt%%|*} ${C_DIM}— ${opt#*|}${C_RESET}"
+        else
+          ui_line "  ${C_CYAN}[${i}]${C_RESET} ${opt}"
+        fi
+        i=$((i + 1))
+      done
+      ui_blank
+    } >&2
+    local answer="" tok out=""
+    read -r -p "  ${C_CYAN}?${C_RESET} Numbers, e.g. 1 3 (blank for none): " answer
+    for tok in ${answer//,/ }; do
+      if [[ "${tok}" =~ ^[0-9]+$ && "${tok}" -ge 1 && "${tok}" -le "${n}" && " ${out} " != *" ${tok} "* ]]; then
+        out+="${out:+ }${tok}"
+      fi
+    done
+    echo "${out}"
+    return 0
+  fi
+
+  local -a on=()
+  local i cur=0 key rest drawn=0 cols
+  for (( i = 0; i < n; i++ )); do on[i]=0; done
+  cols="$(_ui_cols)"
+  tput civis >&2 2>/dev/null || true
+  while true; do
+    if [[ "${drawn}" -eq 1 ]]; then printf '\033[%dA' $(( n + 2 )) >&2; fi
+    printf '\r\033[K  %s?%s %s%s%s  %s↑/↓ move · space tick · a all · enter done%s\n' \
+      "${C_CYAN}" "${C_RESET}" "${C_BOLD}" "${prompt}" "${C_RESET}" "${C_DIM}" "${C_RESET}" >&2
+    for (( i = 0; i < n; i++ )); do
+      local title="${options[i]%%|*}" desc="" box="○" pointer=" " line
+      [[ "${options[i]}" == *"|"* ]] && desc="${options[i]#*|}"
+      [[ "${on[i]}" -eq 1 ]] && box="${C_GREEN}●${C_RESET}"
+      [[ "${i}" -eq "${cur}" ]] && pointer="${C_CYAN}›${C_RESET}"
+      line="$(printf '%-24s %s' "${title}" "${desc}")"
+      line="${line:0:$(( cols - 8 ))}"
+      if [[ "${i}" -eq "${cur}" ]]; then
+        printf '\r\033[K  %s %s %s%s%s\n' "${pointer}" "${box}" "${C_BOLD}" "${line}" "${C_RESET}" >&2
+      else
+        printf '\r\033[K  %s %s %s\n' "${pointer}" "${box}" "${line}" >&2
+      fi
+    done
+    local count=0
+    for (( i = 0; i < n; i++ )); do count=$(( count + on[i] )); done
+    printf '\r\033[K  %s%d selected%s\n' "${C_DIM}" "${count}" "${C_RESET}" >&2
+    drawn=1
+
+    IFS= read -rsn1 key || break
+    case "${key}" in
+      $'\x1b')
+        IFS= read -rsn2 -t 0.03 rest || rest=""
+        case "${rest}" in
+          "[A"|"OA") cur=$(( (cur - 1 + n) % n )) ;;
+          "[B"|"OB") cur=$(( (cur + 1) % n )) ;;
+        esac ;;
+      k) cur=$(( (cur - 1 + n) % n )) ;;
+      j) cur=$(( (cur + 1) % n )) ;;
+      " "|x) on[cur]=$(( 1 - on[cur] )) ;;
+      a|A)
+        local all=1
+        for (( i = 0; i < n; i++ )); do [[ "${on[i]}" -eq 1 ]] || all=0; done
+        for (( i = 0; i < n; i++ )); do on[i]=$(( 1 - all )); done ;;
+      "") break ;;
+    esac
+  done
+  tput cnorm >&2 2>/dev/null || true
+
+  # Collapse the list into one "✔ prompt · picks" line.
+  printf '\033[%dA' $(( n + 2 )) >&2
+  for (( i = 0; i < n + 2; i++ )); do printf '\r\033[K\n' >&2; done
+  printf '\033[%dA' $(( n + 2 )) >&2
+  local out="" names=""
+  for (( i = 0; i < n; i++ )); do
+    if [[ "${on[i]}" -eq 1 ]]; then
+      out+="${out:+ }$(( i + 1 ))"
+      names+="${names:+, }${options[i]%%|*}"
+    fi
+  done
+  printf '\r\033[K  %s✔%s %s %s·%s %s%s%s\n' "${C_GREEN}" "${C_RESET}" "${prompt}" \
+    "${C_DIM}" "${C_RESET}" "${C_CYAN}" "${names:-none}" "${C_RESET}" >&2
+  echo "${out}"
+}
+
 # ---- Card selector ------------------------------------------------------------
 # Options are drawn as cards side by side (stacked on narrow terminals). The
 # focused card has a rounded border whose gradient keeps flowing while the

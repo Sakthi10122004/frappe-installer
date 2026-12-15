@@ -83,6 +83,14 @@ jobs:
             # repair run has to find and fix all three and pass every check.
             break: "1"
             then: --repair --path /home/frappe/frappe16
+          - name: ubuntu-24.04 / frappe-16 / add apps (list + Git link)
+            image: ubuntu:24.04
+            version: "16"
+            env: local
+            # HR from the list pulls in ERPNext (its requirement); CRM from a
+            # pasted Git link with an explicit branch.
+            then: --path /home/frappe/frappe16 --add-app hrms --add-app https://github.com/frappe/crm --branch version-16
+            check_apps: erpnext hrms crm
           - name: ubuntu-24.04 / frappe-15 → 16 upgrade
             image: ubuntu:24.04
             version: "15"
@@ -95,4 +103,5 @@ jobs:
           THEN: ${{ matrix.then }}
           BREAK: ${{ matrix.break }}
           VIA_NPM: ${{ matrix.via_npm }}
+          CHECK_APPS: ${{ matrix.check_apps }}
         run: tests/e2e/run.sh "${{ matrix.image }}" "${{ matrix.version }}" "${{ matrix.env }}" -- ${{ matrix.args }}

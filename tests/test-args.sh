@@ -45,6 +45,7 @@ run_case() {
     echo \"SELECTED_FRAPPE_VERSION=\${SELECTED_FRAPPE_VERSION}\"
     echo \"RUN_MODE=\${RUN_MODE}\"
     echo \"CLI_ACTION=\${CLI_ACTION}\"
+    echo \"APPS=\${APPS_REQUESTED[*]}\"
   " 2>/dev/null
 }
 
@@ -101,6 +102,21 @@ assert_eq "combined: version"         "SELECTED_FRAPPE_VERSION=16" "$(echo "${ou
 assert_eq "combined: site"            "SITE_NAME=custom.local"     "$(echo "${out}" | grep ^SITE_NAME=)"
 assert_eq "combined: non-interactive" "NON_INTERACTIVE=1"          "$(echo "${out}" | grep ^NON_INTERACTIVE=)"
 assert_eq "combined: path"            "INSTALL_PATH=/opt/frappe"   "$(echo "${out}" | grep ^INSTALL_PATH=)"
+
+echo "== apps =="
+out="$(run_case '--apps')"
+assert_eq "--apps: apps run" "RUN_MODE=apps" "$(echo "${out}" | grep ^RUN_MODE=)"
+out="$(run_case '--list-apps')"
+assert_eq "--list-apps" "RUN_MODE=list-apps" "$(echo "${out}" | grep ^RUN_MODE=)"
+out="$(run_case '--add-app erpnext --add-app https://github.com/o/my_app --branch develop --path /tmp/b')"
+assert_eq "--add-app implies the apps run" "RUN_MODE=apps" "$(echo "${out}" | grep ^RUN_MODE=)"
+assert_eq "--branch belongs to the --add-app before it" "APPS=erpnext https://github.com/o/my_app|develop" "$(echo "${out}" | grep ^APPS=)"
+out="$(run_case '--add-app=hrms --branch=version-15')"
+assert_eq "--add-app=/--branch= forms" "APPS=hrms|version-15" "$(echo "${out}" | grep ^APPS=)"
+run_case '--branch develop' >/dev/null; assert_eq "--branch without --add-app is refused" "2" "$?"
+run_case '--add-app x --branch a --branch b' >/dev/null; assert_eq "two --branch for one app is refused" "2" "$?"
+run_case '--add-app' >/dev/null; assert_eq "--add-app without a value is refused" "2" "$?"
+run_case '--apps --repair' >/dev/null; assert_eq "--apps with --repair is refused" "2" "$?"
 
 echo ""
 echo "============================================================"

@@ -244,6 +244,8 @@ existing_environment_wizard() {
         actions+=("Check & repair|No problems found|Re-checks everything|Nothing gets upgraded")
       fi
       keys+=(keep)
+      actions+=("Install apps|ERPNext, HR, CRM, Helpdesk…|or any app from a Git link|Into the site you pick")
+      keys+=(apps)
       actions+=("Update|Latest Frappe ${ver} fixes|Backup first, then update")
       keys+=(update)
       ;;
@@ -283,6 +285,11 @@ existing_environment_wizard() {
         SELECTED_FRAPPE_VERSION=16
         ui_info "Upgrade plan: back up every site → switch to version-16 → rebuild Python env → migrate → build."
       fi
+      ;;
+    apps)
+      BENCH_DIR="${bench}"
+      apps_manager
+      exit 0
       ;;
     downgrade)
       ui_blank

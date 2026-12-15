@@ -4,6 +4,17 @@
 
 ### Added
 
+- **Install Frappe apps into an existing bench and site:** `--apps`, and an **Install apps**
+  choice in the "Frappe found" menu. You pick the bench, the site and the apps:
+  - from a list (ERPNext, HR, CRM, Helpdesk, LMS, Insights, Builder, Wiki, Drive, Print Designer,
+    Payments, Webshop, Lending, E-commerce Integrations, Education, India Compliance, Raven). Only
+    apps with a branch for the bench's Frappe version are offered.
+  - or a custom app from any Git link, with the branch you choose (a `…/tree/BRANCH` link fills it in)
+
+  Required apps are added first, and apps the bench already has aren't downloaded again. It uses
+  the bench's own Node.js through `./with-node`, and restarts production benches. For scripts:
+  `--add-app NAME|LINK` (repeatable) with `--branch`, and `--list-apps`. Unit tests are in
+  `tests/test-apps.sh`, and a CI job installs HR (which pulls in ERPNext) plus CRM from a Git link.
 - **Fix an existing Frappe install:** `--repair` (or `--action repair`), and a **Fix problems**
   choice in the "Frappe found" menu. It first scans the bench and lists what's wrong, without
   changing anything:
@@ -104,7 +115,7 @@
 
 - `tests/test-version-matrix.sh` checks every value in `config/versions.yaml` against
   `lib/constants.sh`, so the two can't drift apart.
-- New `tests/test-site.sh` and `tests/test-repair.sh`; removed the unused `lib/apps.sh` and `lib/recovery.sh` placeholders.
+- New `tests/test-site.sh` and `tests/test-repair.sh`; removed the unused `lib/recovery.sh` placeholder and the old `lib/apps.sh` stub (replaced by the real app installer above).
 - The README now documents arm64 support (not yet tested in CI) and has an up-to-date module list.
 
 ## 1.0.0-rc.1 — 2026-10-22

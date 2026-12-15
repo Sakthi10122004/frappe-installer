@@ -16,6 +16,7 @@
 #   ./install-frappe.sh --doctor --component mariadb   # diagnose MariaDB
 #   ./install-frappe.sh --list                 # list environments
 #   ./install-frappe.sh --repair               # find and fix problems in an existing install
+#   ./install-frappe.sh --apps                 # install apps (ERPNext, HR, CRM… or a Git link) into a site
 #   ./install-frappe.sh --help                 # show help
 #
 # See README.md for full documentation.
@@ -53,6 +54,7 @@ source "${SCRIPT_DIR}/lib/site.sh"
 source "${SCRIPT_DIR}/lib/credentials.sh"
 source "${SCRIPT_DIR}/lib/verification.sh"
 source "${SCRIPT_DIR}/lib/repair.sh"
+source "${SCRIPT_DIR}/lib/apps.sh"
 source "${SCRIPT_DIR}/lib/diagnostics.sh"
 source "${SCRIPT_DIR}/lib/lifecycle.sh"
 source "${SCRIPT_DIR}/lib/production.sh"
@@ -88,6 +90,15 @@ OPTIONS:
                        (in scripts, add --path).
   --action ACTION      Existing bench at --path: repair | update | upgrade
                        (keep = repair)
+  --apps               Install Frappe apps into an existing bench and site:
+                       pick from a list (ERPNext, HR, CRM, Helpdesk, LMS, …)
+                       or paste a Git link and choose its branch.
+  --add-app APP        For scripts: install APP (a name from --list-apps, a Git
+                       link, or owner/repo for GitHub). Repeat for more apps.
+                       Use with --path and --site.
+  --branch BRANCH      Branch for the --add-app just before it. Default: the
+                       branch matching the bench (version-15/16), else main.
+  --list-apps          List the apps you can install by name.
   --non-interactive    Never prompt. Fail instead of asking.
   --no-animation       Plain, static output (also: FRAPPE_INSTALLER_NO_ANIMATION=1;
                        NO_COLOR=1 turns off colors too).
@@ -107,6 +118,9 @@ EXAMPLES:
       --domain erp.example.com --letsencrypt-email admin@example.com
   ${INSTALLER_RERUN} --non-interactive --env local --path ~/frappe15 --action upgrade --version 16
   ${INSTALLER_RERUN} --repair --path ~/frappe16
+  ${INSTALLER_RERUN} --apps
+  ${INSTALLER_RERUN} --non-interactive --path ~/frappe16 --site erp.local --add-app erpnext --add-app hrms
+  ${INSTALLER_RERUN} --path ~/frappe15 --add-app https://github.com/owner/my_app --branch develop
 
 Re-running this script is safe: it detects what is already installed and
 configured, and only performs the steps that are still needed.
@@ -114,7 +128,7 @@ EOF
 }
 
 parse_args() {
-  RUN_MODE="install"  # install, check, doctor, list
+  RUN_MODE="install"  # install, check, doctor, list, apps, list-apps
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -174,6 +188,29 @@ parse_args() {
         RUN_MODE="list"; shift ;;
       --repair|--fix)
         CLI_ACTION="repair"; shift ;;
+      --apps|--install-apps)
+        RUN_MODE="apps"; shift ;;
+      --add-app)
+        [[ $# -ge 2 ]] || { echo "Error: --add-app requires an app name or a Git link" >&2; exit 2; }
+        APPS_REQUESTED+=("$2"); RUN_MODE="apps"; shift 2 ;;
+      --add-app=*)
+        APPS_REQUESTED+=("${1#*=}"); RUN_MODE="apps"; shift ;;
+      --branch|--branch=*)
+        local branch_value
+        if [[ "$1" == --branch=* ]]; then branch_value="${1#*=}"; shift
+        else
+          [[ $# -ge 2 ]] || { echo "Error: --branch requires a value" >&2; exit 2; }
+          branch_value="$2"; shift 2
+        fi
+        if [[ "${#APPS_REQUESTED[@]}" -eq 0 ]]; then
+          echo "Error: --branch goes after the --add-app it is for (--add-app LINK --branch BRANCH)" >&2; exit 2
+        fi
+        if [[ "${APPS_REQUESTED[-1]}" == *"|"* ]]; then
+          echo "Error: --branch given twice for --add-app ${APPS_REQUESTED[-1]%%|*}" >&2; exit 2
+        fi
+        APPS_REQUESTED[-1]+="|${branch_value}" ;;
+      --list-apps)
+        RUN_MODE="list-apps"; shift ;;
       --dry-run)
         # Announced in early versions, never implemented.
         echo "Error: --dry-run is not available. Use --check for a system check that changes nothing." >&2
@@ -217,6 +254,11 @@ parse_args() {
         exit 2
         ;;
     esac
+  fi
+
+  if [[ "${RUN_MODE}" == "apps" && -n "${CLI_ACTION}" ]]; then
+    echo "Error: --apps/--add-app can't be combined with --repair/--action; run them one after the other" >&2
+    exit 2
   fi
 
   # --domain is the production site name
@@ -403,6 +445,8 @@ main() {
     check)   run_check ;;
     doctor)  run_doctor ;;
     list)    run_list ;;
+    list-apps) run_list_apps ;;
+    apps)    run_apps ;;
     install)
       ui_banner
       log_init

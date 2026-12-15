@@ -218,6 +218,7 @@ INSTALL_MODE="fresh"
 UPGRADE_FROM_VERSION=""
 RESUME_DECIDED=0
 CLI_ACTION=""                 # --action keep|update|upgrade (non-interactive lifecycle)
+APPS_REQUESTED=()             # --add-app SPEC [--branch B] → "SPEC" or "SPEC|B"
 
 # ---- Production (see lib/production.sh) ----------------------------------------
 PROD_DOMAIN=""                # --domain

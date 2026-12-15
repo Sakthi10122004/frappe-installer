@@ -104,6 +104,8 @@ to the commit it was built from. See [CHANGELOG.md](CHANGELOG.md) for release no
 - **Existing installs:** fix problems (`--repair`), update, upgrade 15 → 16 in place (after a full backup),
   or install another version alongside. ("Downgrade" installs the older version alongside —
   Frappe migrations only go forward.)
+- **Install apps:** ERPNext, HR, CRM, Helpdesk, LMS and more from a list, or any app from a
+  Git link with the branch you choose, into the bench and site you pick (`--apps`).
 - **Resume and self-heal:** Ctrl+C or a failure saves progress; known problems (network
   glitches, apt locks, stale package lists, missing time-zone data …) are fixed and retried.
 - **Clear failures:** every failure shows where, why and how to fix it.
@@ -141,6 +143,11 @@ create-frappe [OPTIONS]        (or ./install-frappe.sh [OPTIONS])
   --no-firewall        Production: don't enable ufw
   --repair             Find and fix problems in an existing install (see below)
   --action ACTION      Existing bench at --path: repair | update | upgrade
+  --apps               Install apps into an existing bench and site (see below)
+  --add-app APP        In scripts: an app name (see --list-apps), a Git link, or
+                       owner/repo. Repeat for more apps; use with --path and --site
+  --branch BRANCH      Branch for the --add-app just before it
+  --list-apps          List the apps you can install by name
   --no-fallback        Fail instead of using the shared MariaDB server when the
                        environment's own database can't be created
   --no-animation       Static output (NO_COLOR=1 also disables colors)
@@ -250,6 +257,39 @@ check runs again. At the end each problem is reported as **Fixed** or **Still th
 upgraded and no data is deleted. In scripts:
 `--non-interactive --repair --path ~/frappe16` (a broken site is then recreated without asking).
 
+## Installing Apps
+
+Add Frappe apps to a bench you already have:
+
+```bash
+npx create-frappe@latest --apps                       # or: ./install-frappe.sh --apps
+```
+
+It is also the **Install apps** choice when you run the installer without options and it finds
+Frappe. You pick the bench (when there are several), then the site, then the apps:
+
+- **From the list:** ERPNext, Frappe HR, CRM, Helpdesk, LMS, Insights, Builder, Wiki, Drive,
+  Print Designer, Payments, Webshop, Lending, E-commerce Integrations, Education,
+  India Compliance, Raven. The installer checks GitHub and offers only apps that have a branch for
+  your Frappe version: `version-15`/`version-16` when the app has one, otherwise its main branch.
+  Apps already on the site aren't shown again. `--list-apps` prints the list.
+- **Custom app:** paste a Git link and choose the branch. GitHub, GitLab or any Git server works,
+  and so does a local repository. A browser link to a branch (`…/tree/develop`) fills in the
+  branch for you. For a private repository, use its SSH link (`git@github.com:owner/app.git`)
+  with an SSH key added to your account. The installer never stops to ask for a password.
+
+Apps an app needs (its `required_apps`, e.g. HR needs ERPNext) are added first, automatically.
+An app the bench already has isn't downloaded again. Everything runs through the bench's
+`./with-node`, so the bench's own Node.js and Yarn are used. A production bench is restarted
+at the end. On a local bench, restart `./start`.
+
+In scripts:
+
+```bash
+create-frappe --non-interactive --path ~/frappe16 --site erp.local --add-app erpnext --add-app hrms
+create-frappe --path ~/frappe15 --add-app https://github.com/owner/my_app --branch develop
+```
+
 ## Self-Healing and Fallbacks
 
 When a step fails, the installer reads its output. If it recognises the cause, it fixes
@@ -319,6 +359,7 @@ Scripted maintenance of an existing bench:
 | `lib/errors.sh`, `lib/heal.sh` | Failure screens and traps; recognising known failures and retrying them |
 | `lib/os.sh`, `lib/diagnostics.sh` | OS/CPU/disk/network checks; `--check`, `--doctor`, `--list` |
 | `lib/state.sh`, `lib/lifecycle.sh` | Environment registry and resume; repair / update / upgrade of existing benches |
+| `lib/apps.sh` | `--apps`: the app list, Git links and branches, requirements, `bench get-app` / `install-app` |
 | `lib/repair.sh` | `--repair`: the read-only problem scan, extra bench fixes, the before/after report |
 | `lib/dependencies.sh`, `lib/python.sh`, `lib/node.sh`, `lib/wkhtmltopdf.sh` | apt packages, uv + Python, nvm + Node.js + Yarn, PDF support |
 | `lib/download.sh` | HTTPS-only downloads with SHA-256 verification |

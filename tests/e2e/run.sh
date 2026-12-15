@@ -13,6 +13,9 @@
 #   THEN="--action upgrade --version 16 --path /home/frappe/frappe15" \
 #     tests/e2e/run.sh ubuntu:24.04 15 local   # install, then run again with THEN
 #
+#   THEN="--path /home/frappe/frappe16 --add-app hrms" CHECK_APPS="erpnext hrms" \
+#     tests/e2e/run.sh ubuntu:24.04 16 local   # install, add apps, check them
+#
 #   VIA_NPM=1 tests/e2e/run.sh ubuntu:24.04 16 local
 #     # as users run it: Node/npm preinstalled, started like `npm create frappe`
 #     # (npm exec on the packed tarball, with npm's environment variables)
@@ -131,6 +134,24 @@ if [[ "${rc}" -eq 0 && -n "${THEN:-}" ]]; then
     "${launch[@]}" --non-interactive --no-fallback --env "${env_type}" ${THEN}
   rc=$?
   echo "==> Second run exit code: ${rc} after $(( $(date +%s) - start ))s"
+fi
+
+# CHECK_APPS="erpnext hrms": after the runs, these apps must be installed on
+# the bench's default site (the --apps / --add-app test).
+if [[ "${rc}" -eq 0 && -n "${CHECK_APPS:-}" ]]; then
+  echo "==> Checking apps on the site: ${CHECK_APPS}"
+  # shellcheck disable=SC2016  # expanded inside the container
+  on_site="$(docker exec -u frappe -w "/home/frappe/frappe${version}/frappe-bench" "${name}" bash -c '
+    export PATH="$HOME/.local/bin:$PATH"
+    site="$(python3 -c "import json; print(json.load(open(\"sites/common_site_config.json\"))[\"default_site\"])")"
+    ./with-node bench --site "${site}" list-apps' 2>&1)"
+  echo "${on_site}"
+  for app in ${CHECK_APPS}; do
+    if ! awk '{print $1}' <<< "${on_site}" | grep -x "${app}" >/dev/null; then
+      echo "==> FAIL: ${app} is not installed on the site"
+      rc=1
+    fi
+  done
 fi
 
 # Nothing outside the environments changed for other projects.
