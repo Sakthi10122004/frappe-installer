@@ -60,6 +60,13 @@ UV_SHA256_AARCH64="1ae72b4718729e2ccc4f1ae2c6d1e531ca8467800e0546e9130b3886023a6
 WKHTMLTOX_URL_BASE="https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-2"
 WKHTMLTOX_SHA256_AMD64="ee88d74834bdec650f7432c7d3ef1c981e42ae7a762a75a01f7f5da59abc18d5"
 WKHTMLTOX_SHA256_ARM64="17167a87bf59ea9a24cc0e8321ea27fbb17d6a915f445c52b8909f2539b673c1"
+# Debian builds (release 0.12.6.1-3): the jammy .deb depends on Ubuntu-only
+# package names (libjpeg-turbo8) and can't be installed on Debian. Upstream
+# publishes no checksums; these were computed from the GitHub release files
+# on 2026-12-15 and pin them from then on.
+WKHTMLTOX_DEBIAN_URL_BASE="https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-3"
+WKHTMLTOX_DEBIAN_SHA256_AMD64="98ba0d157b50d36f23bd0dedf4c0aa28c7b0c50fcdcdc54aa5b6bbba81a3941d"
+WKHTMLTOX_DEBIAN_SHA256_ARM64="b6606157b27c13e044d0abbe670301f88de4e1782afca4f9c06a5817f3e03a9c"
 
 # ---- Terminal colors --------------------------------------------------------
 # Disabled for pipes/files, TERM=dumb, and when NO_COLOR is set (no-color.org).
@@ -110,7 +117,7 @@ KNOWN_BENCH_PATHS=(
 # They must match config/versions.yaml.
 declare -A FRAPPE_15_CONFIG=(
   [branch]="version-15"
-  [python]="3.10"
+  [python]="3.11"
   [node]="18"
   [mariadb_min]="10.6"
   [mariadb_recommended]="10.6"

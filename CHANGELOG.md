@@ -45,6 +45,14 @@
 
 ### Fixed
 
+- **Frappe 15 installs failed: it now needs Python 3.11.** Frappe 15.130 raised
+  `requires-python` from `>=3.10` to `>=3.11`, and `bench init` failed on the old 3.10 pin.
+  Frappe 15 now gets Python 3.11. *Update* moves an existing bench's environment to 3.11 first
+  (the old one is kept in `archived/envs/`). A weekly CI job
+  (`tests/check-upstream-pins.sh`) now compares the pins with Frappe's own requirements.
+- **PDF support on Debian:** the Ubuntu (jammy) wkhtmltopdf package can't be installed there.
+  Debian now gets the upstream bookworm build (checksum-pinned).
+- "/dev/tty: No such device or address" was printed when there was no terminal (CI, Docker).
 - **Benches sharing ports.** Benches from older installer versions all used web 8000 and Redis
   13000/11000, so two running at once shared one Redis: one bench's workers ran the other's
   background jobs, and their caches mixed. `--repair` now detects this and gives the bench its

@@ -25,7 +25,7 @@ _ui_cols() {
   local cols="${COLUMNS:-}" size
   # Ask the terminal itself: `tput cols` inside $(...) can't see it and
   # silently falls back to 80, which made long spinner lines wrap.
-  if [[ -z "${cols}" ]] && size="$(stty size < /dev/tty 2>/dev/null)"; then
+  if [[ -z "${cols}" ]] && size="$(stty size 2>/dev/null < /dev/tty)"; then
     cols="${size#* }"
   fi
   [[ -z "${cols}" ]] && cols="$(tput cols 2>/dev/null || echo 80)"

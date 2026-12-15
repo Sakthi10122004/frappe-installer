@@ -348,6 +348,16 @@ _bench_env() {
 update_bench() {
   _bench_env
   backup_all_sites
+  # Frappe raises its minimum Python within a major version (15.x went from
+  # >=3.10 to >=3.11). `bench update` would then fail to install the new
+  # code into an env on the old Python: move the env first. bench keeps the
+  # old one in archived/envs/ for rollback.
+  if ! _env_python_at_least "${FRAPPE_CONFIG[python]}"; then
+    local python_path
+    python_path="$(uv python find "${FRAPPE_CONFIG[python]}")"
+    run_step "Moving the Python environment to Python ${FRAPPE_CONFIG[python]} (needed by current Frappe ${SELECTED_FRAPPE_VERSION})" \
+      "bench migrate-env" bench migrate-env "${python_path}"
+  fi
   bench_redis_start
   # --no-backup: the backup above already covered it. A failure here is
   # usually local, uncommitted changes in an app — bench names the app.
@@ -373,6 +383,13 @@ _git_switch_app() {
   git -C "${dir}" branch --set-upstream-to="${remote}/${branch}" "${branch}"
 }
 
+# _env_python_at_least X.Y — the bench env's Python is X.Y or newer.
+_env_python_at_least() {
+  local have=""
+  have="$(env/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+  [[ -n "${have}" ]] && version_ge "${have}" "$1"
+}
+
 # _env_matches_python X.Y — the bench env runs Python X.Y.
 _env_matches_python() {
   [[ -x env/bin/python ]] && env/bin/python --version 2>&1 | grep "^Python $1\." >/dev/null
@@ -391,7 +408,7 @@ upgrade_bench() {
 
   if [[ "${current}" != "${SELECTED_FRAPPE_VERSION}" ]]; then
     # Switch the code with git only. `bench switch-to-branch` would also
-    # reinstall each app into the current env — Python 3.10, which Frappe 16
+    # reinstall each app into the current env — Python 3.11, which Frappe 16
     # can't be installed into (SyntaxError) — and the env can't be rebuilt on
     # 3.14 first either, as Frappe 15 refuses Python > 3.12.
     local -a switched=() missing=()

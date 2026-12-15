@@ -20,7 +20,7 @@ assert_eq() {
 
 echo "== Frappe 15 config =="
 assert_eq "v15 branch" "version-15" "${FRAPPE_15_CONFIG[branch]}"
-assert_eq "v15 python" "3.10" "${FRAPPE_15_CONFIG[python]}"
+assert_eq "v15 python" "3.11" "${FRAPPE_15_CONFIG[python]}"
 assert_eq "v15 node" "18" "${FRAPPE_15_CONFIG[node]}"
 assert_eq "v15 mariadb_min" "10.6" "${FRAPPE_15_CONFIG[mariadb_min]}"
 assert_eq "v15 redis_min" "6" "${FRAPPE_15_CONFIG[redis_min]}"

@@ -23,15 +23,24 @@ install_wkhtmltopdf() {
     fi
   fi
 
-  # Jammy builds work on Ubuntu 22.04+ and Debian 12+. (There is no
-  # bookworm arm64 build; the previous URL for it did not exist.)
+  # Ubuntu 22.04+: the jammy build. Debian 12+: the bookworm build — the
+  # jammy one depends on Ubuntu-only package names (libjpeg-turbo8), so apt
+  # can't install it there ("held broken packages").
   local deb_url="" deb_sha=""
-  case "${ARCH}" in
-    x86_64)
+  case "${OS_ID}:${ARCH}" in
+    debian:x86_64)
+      deb_url="${WKHTMLTOX_DEBIAN_URL_BASE}/wkhtmltox_0.12.6.1-3.bookworm_amd64.deb"
+      deb_sha="${WKHTMLTOX_DEBIAN_SHA256_AMD64}"
+      ;;
+    debian:aarch64)
+      deb_url="${WKHTMLTOX_DEBIAN_URL_BASE}/wkhtmltox_0.12.6.1-3.bookworm_arm64.deb"
+      deb_sha="${WKHTMLTOX_DEBIAN_SHA256_ARM64}"
+      ;;
+    *:x86_64)
       deb_url="${WKHTMLTOX_URL_BASE}/wkhtmltox_0.12.6.1-2.jammy_amd64.deb"
       deb_sha="${WKHTMLTOX_SHA256_AMD64}"
       ;;
-    aarch64)
+    *:aarch64)
       deb_url="${WKHTMLTOX_URL_BASE}/wkhtmltox_0.12.6.1-2.jammy_arm64.deb"
       deb_sha="${WKHTMLTOX_SHA256_ARM64}"
       ;;

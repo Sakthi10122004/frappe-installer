@@ -119,7 +119,7 @@ The installer checks these itself and warns or stops if they are not met.
 | | Frappe 15 | Frappe 16 |
 |---|---|---|
 | **OS** | Ubuntu 22.04+, Debian 12+ | Ubuntu 24.04+, Debian 13+ |
-| **Python** (installed for you) | 3.10 | 3.14 |
+| **Python** (installed for you) | 3.11 | 3.14 |
 | **Node.js** (installed for you) | 18 | 24 |
 | **MariaDB** | 10.6+ | 11.8 recommended |
 | **RAM / disk** | 2 GB+ / 5 GB+ free | 2 GB+ / 5 GB+ free |

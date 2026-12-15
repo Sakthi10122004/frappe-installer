@@ -64,7 +64,7 @@ choice="$(ui_select "Where will this Frappe run?" 1 \
   "Production Server|Serving real users|nginx + supervisor + HTTPS|Firewall, fail2ban, backups")"
 version_choice="$(ui_select "Which Frappe Framework version do you want?" 1 \
   "Frappe 16|Recommended · newest|Python 3.14 · Node 24|MariaDB 11.8+|Supported to 2029" \
-  "Frappe 15|Stable · widely used|Python 3.10 · Node 18|MariaDB 10.6+|Supported to 2027" \
+  "Frappe 15|Stable · widely used|Python 3.11 · Node 18|MariaDB 10.6+|Supported to 2027" \
   "Exit")"
 if [[ "${version_choice}" == "3" ]]; then ui_line "Bye!"; exit 0; fi
 version=16
