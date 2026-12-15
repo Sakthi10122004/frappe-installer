@@ -75,6 +75,14 @@ jobs:
             version: "16"
             env: local
             via_npm: "1"
+          - name: ubuntu-24.04 / frappe-16 / break it, then --repair
+            image: ubuntu:24.04
+            version: "16"
+            env: local
+            # Users deleted, ./with-node deleted, JS bundles deleted: the
+            # repair run has to find and fix all three and pass every check.
+            break: "1"
+            then: --repair --path /home/frappe/frappe16
           - name: ubuntu-24.04 / frappe-15 → 16 upgrade
             image: ubuntu:24.04
             version: "15"
@@ -85,5 +93,6 @@ jobs:
       - name: install
         env:
           THEN: ${{ matrix.then }}
+          BREAK: ${{ matrix.break }}
           VIA_NPM: ${{ matrix.via_npm }}
         run: tests/e2e/run.sh "${{ matrix.image }}" "${{ matrix.version }}" "${{ matrix.env }}" -- ${{ matrix.args }}

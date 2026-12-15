@@ -104,7 +104,7 @@ prompt_admin_password() {
 # site's own db_host/db_port, if any) from sites/SITE/site_config.json.
 # Sites often have no "db_user" key: Frappe then uses the database name.
 _read_site_db_config() {
-  local config_file="sites/$1/site_config.json" values
+  local config_file="${BENCH_DIR:-.}/sites/$1/site_config.json" values
   [[ -f "${config_file}" ]] || return 1
   values="$(python3 - "${config_file}" <<'PYEOF'
 import json, sys
@@ -138,6 +138,40 @@ _verify_site_db_connection() {
   # Password via the environment, not argv, so it never shows up in `ps`.
   MYSQL_PWD="${FRAPPE_DB_PASSWORD}" mariadb "${host_args[@]}" -u "${FRAPPE_DB_USER}" \
     -e "USE \`${FRAPPE_DB_NAME}\`;" >/dev/null 2>&1
+}
+
+# site_install_complete SITE — true when the site's database holds the
+# Administrator and Guest users. `bench new-site` creates them near the end;
+# when it is interrupted (Ctrl+C, a crash, the wrong Node.js) the database
+# connects and has its tables, but has no users, and every page answers
+# HTTP 500 because each request starts by loading Guest.
+site_install_complete() {
+  local site="$1" count
+  _read_site_db_config "${site}" || return 1
+  local host="${SITE_DB_HOST:-${DB_HOST}}" port="${SITE_DB_PORT:-${DB_PORT}}"
+  local -a host_args=()
+  if [[ -n "${host}" ]]; then host_args=(-h "${host}" -P "${port:-3306}"); fi
+  count="$(MYSQL_PWD="${FRAPPE_DB_PASSWORD}" mariadb "${host_args[@]}" -u "${FRAPPE_DB_USER}" \
+    -N -B -e "SELECT COUNT(*) FROM \`${FRAPPE_DB_NAME}\`.tabUser WHERE name IN ('Administrator','Guest');" \
+    2>/dev/null || true)"
+  [[ "${count}" == "2" ]]
+}
+
+# _archive_site_folder SITE — move a site's folder to archived/sites (never
+# deleted: it may hold uploaded files and backups). Its database is left as
+# it is on the server; the recreated site gets a new one.
+_archive_site_folder() {
+  local site="$1" archive_dir
+  archive_dir="${BENCH_DIR}/archived/sites/${site}-$(date '+%Y%m%d_%H%M%S')"
+  mkdir -p "$(dirname "${archive_dir}")"
+  mv "${BENCH_DIR}/sites/${site}" "${archive_dir}"
+  ui_info "Archived the old site folder to ${archive_dir}"
+  if [[ -n "${FRAPPE_DB_NAME:-}" ]]; then
+    ui_info "Its database ${FRAPPE_DB_NAME} was left untouched (drop it yourself once you don't need it)."
+  fi
+  # The site is about to be created again: it needs an Administrator
+  # password (skipped earlier, while the old folder still existed).
+  prompt_admin_password
 }
 
 # ---- Secrets for bench new-site (never on the command line) ------------------
@@ -193,64 +227,75 @@ create_site() {
 
   # Check for duplicate site
   if [[ -d "sites/${SITE_NAME}" ]]; then
-    ui_warn "Site ${SITE_NAME} already exists."
+    # ok | nodb (can't connect) | incomplete (connects, but new-site never finished)
+    local site_state="ok"
+    if ! _verify_site_db_connection "${SITE_NAME}"; then
+      site_state="nodb"
+    elif ! site_install_complete "${SITE_NAME}"; then
+      site_state="incomplete"
+    fi
 
-    if [[ "${NON_INTERACTIVE}" -eq 1 ]]; then
+    if [[ "${site_state}" == "incomplete" ]]; then
+      ui_warn "Site ${SITE_NAME} was never fully set up: its database has no Administrator or Guest user."
+      ui_line "  ${C_DIM}(An earlier 'bench new-site' was interrupted. Every page of this site fails with HTTP 500.)${C_RESET}"
+      local fix=1
+      if [[ "${NON_INTERACTIVE}" -ne 1 ]]; then
+        fix="$(ui_select "How would you like to fix site ${SITE_NAME}?" 1 \
+          "Recreate site|Fresh site, same name|Old folder → archived/sites, old DB kept" \
+          "Exit")"
+      fi
+      case "${fix}" in
+        1) _archive_site_folder "${SITE_NAME}" ;;   # then created fresh below
+        2) user_cancel "You chose to fix site ${SITE_NAME} yourself (e.g. bench --site ${SITE_NAME} reinstall)." ;;
+      esac
+    elif [[ "${NON_INTERACTIVE}" -eq 1 ]]; then
+      ui_warn "Site ${SITE_NAME} already exists."
       _read_site_db_config "${SITE_NAME}" || true
       ui_skip "Site ${SITE_NAME}"
       return 0
-    fi
+    else
+      ui_warn "Site ${SITE_NAME} already exists."
+      local choice=1
+      # Keep/update/upgrade chose this bench on purpose: use its site.
+      [[ "${INSTALL_MODE}" =~ ^(keep|update|upgrade)$ ]] || \
+      choice="$(ui_select "Site ${SITE_NAME} already exists. What now?" 1 \
+        "Use existing site|Keep it and its data|Checks the DB connection" \
+        "New site|Pick another name|Existing site untouched" \
+        "Exit")"
 
-    local choice=1
-    # Keep/update/upgrade chose this bench on purpose: use its site.
-    [[ "${INSTALL_MODE}" =~ ^(keep|update|upgrade)$ ]] || \
-    choice="$(ui_select "Site ${SITE_NAME} already exists. What now?" 1 \
-      "Use existing site|Keep it and its data|Checks the DB connection" \
-      "New site|Pick another name|Existing site untouched" \
-      "Exit")"
+      case "${choice}" in
+        1)
+          if [[ "${site_state}" == "nodb" ]]; then
+            ui_warn "Site ${SITE_NAME} exists but cannot connect to its database."
+            ui_line "  ${C_DIM}(This typically happens after MariaDB was reinstalled or reset.)${C_RESET}"
+            ui_blank
 
-    case "${choice}" in
-      1)
-        # Validate that the existing site can actually connect to its database
-        if ! _verify_site_db_connection "${SITE_NAME}"; then
-          ui_warn "Site ${SITE_NAME} exists but cannot connect to its database."
-          ui_line "  ${C_DIM}(This typically happens after MariaDB was reinstalled or reset.)${C_RESET}"
-          ui_blank
+            local fix_choice
+            fix_choice="$(ui_select "How would you like to fix this?" 1 \
+              "Recreate site|Fresh site, same name|Old folder → archived/sites" \
+              "Exit")"
 
-          local fix_choice
-          fix_choice="$(ui_select "How would you like to fix this?" 1 \
-            "Recreate site|Fresh site, same name|Old folder → archived/sites" \
-            "Exit")"
-
-          case "${fix_choice}" in
-            1)
-              # Archive rather than delete: the folder holds uploaded files
-              # and backups that may still be wanted.
-              local archive_dir
-              archive_dir="${BENCH_DIR}/archived/sites/${SITE_NAME}-$(date '+%Y%m%d_%H%M%S')"
-              mkdir -p "$(dirname "${archive_dir}")"
-              mv "sites/${SITE_NAME}" "${archive_dir}"
-              ui_info "Archived stale site folder to ${archive_dir}"
-              # Fall through to create the site fresh below
-              ;;
-            2) user_cancel "You chose to fix site ${SITE_NAME}'s database connection manually." ;;
-          esac
-        else
-          ui_skip "Site ${SITE_NAME}"
-          return 0
-        fi
-        ;;
-      2)
-        while true; do
-          SITE_NAME="$(ui_ask "New site name")"
-          if _validate_site_name "${SITE_NAME}" && [[ ! -d "sites/${SITE_NAME}" ]]; then
-            break
+            case "${fix_choice}" in
+              1) _archive_site_folder "${SITE_NAME}" ;;   # then created fresh below
+              2) user_cancel "You chose to fix site ${SITE_NAME}'s database connection manually." ;;
+            esac
+          else
+            ui_skip "Site ${SITE_NAME}"
+            return 0
           fi
-          ui_fail "Invalid or duplicate site name."
-        done
-        ;;
-      3) user_cancel "You chose Exit because site ${SITE_NAME} already exists." ;;
-    esac
+          ;;
+        2)
+          while true; do
+            SITE_NAME="$(ui_ask "New site name")"
+            if _validate_site_name "${SITE_NAME}" && [[ ! -d "sites/${SITE_NAME}" ]]; then
+              break
+            fi
+            ui_fail "Invalid or duplicate site name."
+          done
+          ;;
+        3) user_cancel "You chose Exit because site ${SITE_NAME} already exists." ;;
+      esac
+    fi
   fi
 
   # Database name and password are left to Frappe (random, unique), so a
@@ -266,7 +311,7 @@ create_site() {
     # from this machine, not just from the server. (A private instance is on
     # 127.0.0.1, where Frappe's default 'localhost' scope already matches.)
     if mariadb_is_external && \
-       bench new-site --help 2>/dev/null | grep -q -- '--mariadb-user-host-login-scope'; then
+       bench new-site --help 2>/dev/null | grep -- '--mariadb-user-host-login-scope' >/dev/null; then
       db_args+=(--mariadb-user-host-login-scope '%')
     fi
   fi
@@ -362,7 +407,7 @@ build_assets() {
   nvm_load
   nvm use "${FRAPPE_CONFIG[node]}" >/dev/null 2>&1 || true
 
-  if [[ -s "${BENCH_DIR}/sites/assets/assets.json" ]]; then
+  if assets_complete; then
     ui_skip "Frontend assets built"
     return 0
   fi

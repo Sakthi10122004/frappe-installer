@@ -11,7 +11,7 @@ export HOME="${TMP}/home"
 mkdir -p "${HOME}"
 
 source lib/constants.sh
-for f in ui logging errors os state mariadb isolation db_instance verification production; do
+for f in ui logging errors os state dependencies node mariadb isolation db_instance verification production; do
   source "lib/${f}.sh"
 done
 LOG_FILE="${TMP}/test.log"; : > "${LOG_FILE}"
@@ -107,6 +107,89 @@ assert_eq ".nvmrc pins the environment's Node" "24" "$(cat "${BENCH_DIR}/.nvmrc"
 assert_eq "./start is executable" "755" "$(stat -c %a "${BENCH_DIR}/start")"
 bash -n "${BENCH_DIR}/start"
 assert_eq "./start is valid bash" "0" "$?"
+assert_eq "./with-node is executable" "755" "$(stat -c %a "${BENCH_DIR}/with-node")"
+bash -n "${BENCH_DIR}/with-node"
+assert_eq "./with-node is valid bash" "0" "$?"
+assert_eq "./start goes through ./with-node" "1" "$(grep -c '^exec ./with-node bench start' "${BENCH_DIR}/start" || true)"
+
+echo "== Procfile: watch and socketio use the environment's Node =="
+cat > "${BENCH_DIR}/Procfile" <<'EOF'
+redis_cache: redis-server config/redis_cache.conf
+web: bench serve  --port 8000
+socketio: /home/u/.nvm/versions/node/v18.20.8/bin/node apps/frappe/socketio.js
+watch: bench watch
+worker:  bench worker 1>> logs/worker.log 2>> logs/worker.error.log
+EOF
+env_write_start_script; env_write_start_script   # twice: must not double-prefix
+assert_eq "watch wrapped" "watch: ./with-node bench watch" "$(grep '^watch:' "${BENCH_DIR}/Procfile")"
+assert_eq "absolute node path replaced, wrapped once" \
+  "socketio: ./with-node node apps/frappe/socketio.js" "$(grep '^socketio:' "${BENCH_DIR}/Procfile")"
+assert_eq "web untouched" "web: bench serve  --port 8000" "$(grep '^web:' "${BENCH_DIR}/Procfile")"
+assert_eq "worker untouched" "worker:  bench worker 1>> logs/worker.log 2>> logs/worker.error.log" \
+  "$(grep '^worker:' "${BENCH_DIR}/Procfile")"
+
+echo "== with-node: other projects' Node.js / Yarn can't affect Frappe =="
+# Fake nvm with three Node versions, each node printing its version; a
+# "terminal" PATH whose node is 22 and whose yarn is a corepack Yarn 4.
+NVM_DIR_PATH="${TMP}/nvm"
+mknode() { mkdir -p "${NVM_DIR_PATH}/versions/node/v$1/bin"
+  printf '#!/bin/sh\necho v%s\n' "$1" > "${NVM_DIR_PATH}/versions/node/v$1/bin/node"
+  chmod +x "${NVM_DIR_PATH}/versions/node/v$1/bin/node"; }
+mknode 22.23.5; mknode 24.20.0; mknode 24.24.0
+YARN_DIR="${TMP}/frappe-yarn"; mkdir -p "${YARN_DIR}/bin"
+printf '#!/bin/sh\necho 1.22.22\n' > "${YARN_DIR}/bin/yarn"; chmod +x "${YARN_DIR}/bin/yarn"
+mkdir -p "${TMP}/terminal"
+printf '#!/bin/sh\necho v22.23.5\n' > "${TMP}/terminal/node"
+printf '#!/bin/sh\necho 4.5.0\n' > "${TMP}/terminal/yarn"; chmod +x "${TMP}/terminal/"*
+rm -f "${BENCH_DIR}/.nvmrc"
+FRAPPE_CONFIG[node]=24; env_write_start_script
+assert_eq ".nvmrc pins the exact newest 24.x" "24.24.0" "$(cat "${BENCH_DIR}/.nvmrc")"
+wn() { env -i HOME="${HOME}" PATH="${TMP}/terminal:/usr/bin:/bin" "${BENCH_DIR}/with-node" "$@" 2>/dev/null; }
+assert_eq "terminal's Node 22 ignored" "v24.24.0" "$(wn node)"
+assert_eq "terminal's corepack Yarn 4 ignored" "1.22.22" "$(wn yarn)"
+mknode 24.30.0   # another project installs a newer 24.x
+assert_eq "another project's newer 24.x doesn't move the pin" "v24.24.0" "$(wn node)"
+env_write_start_script
+assert_eq "repair keeps the existing exact pin" "24.24.0" "$(cat "${BENCH_DIR}/.nvmrc")"
+rm -rf "${NVM_DIR_PATH}/versions/node/v24.24.0"   # another project uninstalls it
+assert_eq "pinned version removed → newest 24.x, not 22" "v24.30.0" "$(wn node)"
+assert_eq "…with a warning" "1" "$(env -i HOME="${HOME}" PATH=/usr/bin:/bin "${BENCH_DIR}/with-node" node 2>&1 >/dev/null | grep -c 'is gone' || true)"
+rm -rf "${NVM_DIR_PATH}/versions/node/v24."*
+wn node >/dev/null; assert_eq "no 24.x at all → clear failure (exit 1)" "1" "$?"
+assert_eq "with-node doesn't load nvm or use its default" "0" "$(grep -vE '^\s*(#|echo)' "${BENCH_DIR}/with-node" | grep -cE '(^|\s)(\.|source)\s.*nvm\.sh|nvm use|alias default' || true)"
+
+echo "== nvm: nothing machine-wide changes =="
+assert_eq "no ~/.bashrc / ~/.zshrc edits in node.sh" "0" "$(grep -vE '^\s*#' lib/node.sh | grep -cE 'bashrc|zshrc|profile' || true)"
+assert_eq "nvm default alias never set" "0" "$(grep -c 'nvm alias default' lib/node.sh || true)"
+printf 'prefix=/home/u/.npm-global\nregistry=https://r.example\n' > "${HOME}/.npmrc"
+before="$(sha256sum "${HOME}/.npmrc")"
+_installer_npmrc
+assert_eq "~/.npmrc untouched" "${before}" "$(sha256sum "${HOME}/.npmrc")"
+assert_eq "installer's npmrc keeps the registry" "1" "$(grep -c '^registry=' "${INSTALLER_NPMRC}" || true)"
+assert_eq "…but not the prefix nvm refuses" "0" "$(grep -c '^prefix' "${INSTALLER_NPMRC}" || true)"
+assert_eq "installer's npm uses it" "${INSTALLER_NPMRC}" "${NPM_CONFIG_USERCONFIG}"
+
+echo "== apt: add only, never remove (e.g. another project's MySQL) =="
+SIM=""
+apt-get() { printf '%s\n' "${SIM}"; }
+apt_update_once() { :; }
+fail_fatal() { echo "FATAL: $*" >> "${TMP}/fatal"; }
+run_step() { echo "RAN" >> "${TMP}/ran"; }
+SIM=$'Inst mariadb-server (1:11.8)\nConf mariadb-server (1:11.8)'
+assert_eq "plain install: no removals" "" "$(apt_removals mariadb-server)"
+apt_install_add_only "Installing MariaDB" mariadb-server >/dev/null
+assert_eq "…and it is installed" "RAN" "$(cat "${TMP}/ran" 2>/dev/null)"
+rm -f "${TMP}/ran"
+SIM=$'Remv mysql-server-8.0 [8.0.40]\nRemv mysql-server [8.0.40]\nInst mariadb-server (1:11.8)'
+assert_eq "MySQL would be removed: detected" "mysql-server-8.0 mysql-server" "$(apt_removals mariadb-server | tr '\n' ' ' | sed 's/ $//')"
+apt_install_add_only "Installing MariaDB" mariadb-server >/dev/null; rc=$?
+assert_eq "…install refused" "1" "${rc}"
+assert_eq "…nothing run" "" "$(cat "${TMP}/ran" 2>/dev/null)"
+assert_eq "…and the user is told what would go" "1" "$(grep -c 'mysql-server-8.0' "${TMP}/fatal" || true)"
+unset -f apt-get
+
+echo "== Redis: the system service is never enabled/started =="
+assert_eq "no svc_enable/start/restart redis" "0" "$(grep -cE 'svc_(enable|start|restart) redis' lib/redis.sh || true)"
 
 echo ""
 echo "============================================================"

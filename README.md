@@ -23,7 +23,8 @@ The installer is published on npm as [`create-frappe`](https://www.npmjs.com/pac
 
 ### 1. What you need
 
-- **Ubuntu 22.04+ or Debian 12+** (Frappe 16 needs Ubuntu 24.04+ / Debian 13+), x86_64
+- **Ubuntu 22.04+ or Debian 12+** (Frappe 16 needs Ubuntu 24.04+ / Debian 13+), x86_64 or
+  arm64 (arm64 is supported but not yet tested in CI)
 - A user with **sudo** (for production: a regular user, not root)
 - An internet connection
 - **Node.js 16+ with npm** — only to *start* the installer. It installs the Node.js version
@@ -100,7 +101,7 @@ to the commit it was built from. See [CHANGELOG.md](CHANGELOG.md) for release no
 - **Frappe 15 and 16**, each with the exact Python, Node.js and MariaDB versions it needs.
 - **Isolated environments:** every install gets its own MariaDB instance, Redis, ports and
   Node.js version. Other Frappe installs are never changed — and the installer proves it.
-- **Existing installs:** keep & repair, update, upgrade 15 → 16 in place (after a full backup),
+- **Existing installs:** fix problems (`--repair`), update, upgrade 15 → 16 in place (after a full backup),
   or install another version alongside. ("Downgrade" installs the older version alongside —
   Frappe migrations only go forward.)
 - **Resume and self-heal:** Ctrl+C or a failure saves progress; known problems (network
@@ -122,6 +123,7 @@ The installer checks these itself and warns or stops if they are not met.
 | **Node.js** (installed for you) | 18 | 24 |
 | **MariaDB** | 10.6+ | 11.8 recommended |
 | **RAM / disk** | 2 GB+ / 5 GB+ free | 2 GB+ / 5 GB+ free |
+| **CPU** | x86_64 or arm64 | x86_64 or arm64 |
 
 ### Options
 
@@ -137,7 +139,8 @@ create-frappe [OPTIONS]        (or ./install-frappe.sh [OPTIONS])
   --letsencrypt-email EMAIL
                        Production: get a Let's Encrypt HTTPS certificate (beta)
   --no-firewall        Production: don't enable ufw
-  --action ACTION      Existing bench at --path: keep | update | upgrade
+  --repair             Find and fix problems in an existing install (see below)
+  --action ACTION      Existing bench at --path: repair | update | upgrade
   --no-fallback        Fail instead of using the shared MariaDB server when the
                        environment's own database can't be created
   --no-animation       Static output (NO_COLOR=1 also disables colors)
@@ -154,11 +157,13 @@ Every install is its own **environment** (e.g. `frappe16-2`). Installing one nev
 changes another Frappe install or its data — and the installer proves it at the end.
 
 ```
-SYSTEM LAYER (shared)        apt packages · MariaDB/Redis/nginx binaries · nvm · uv
-  rule: add only             installed if missing; never upgraded, reconfigured or removed
+SYSTEM LAYER (shared)        apt packages · MariaDB/Redis/nginx programs · nvm · uv
+  rule: add only             installed if missing; never upgraded, reconfigured or removed;
+                             an apt install that would remove a package is refused
 ENVIRONMENT LAYER (owned)    one per install — nothing shared between environments:
-                               bench folder + Python venv
-                               Node.js pinned in .nvmrc, started with ./start
+                               bench folder + Python venv (with its own time-zone data)
+                               exact Node.js pinned in .nvmrc + Frappe's own Yarn 1,
+                               used through ./with-node and ./start
                                own MariaDB instance  frappe-db@<id>  127.0.0.1:33xx
                                own Redis (cache + queue) and own web/socketio ports
 SITE LAYER (Frappe)          one database per site, never dropped
@@ -181,7 +186,28 @@ SITE LAYER (Frappe)          one database per site, never dropped
 - Benches made before environments existed keep working exactly as they are (default
   ports, shared MariaDB server).
 
+### Other projects on the same machine
+
+Your other projects (Node.js, Yarn, MySQL and so on) and your Frappe environments don't affect
+each other, in either direction:
+
+| | Frappe never changes it | Changes to it can't break Frappe |
+|---|---|---|
+| **Node.js / nvm** | nvm's default, `~/.bashrc`/`~/.zshrc` and the Node.js versions you have stay as they are (Frappe only *adds* a version). Without your own nvm, Frappe uses a private copy in `~/.frappe-installer/nvm` that your shell never sees | Each bench pins an **exact** version (`.nvmrc`, e.g. `24.24.0`), which `./with-node` puts on PATH itself. Your terminal's Node.js, `nvm use`/`nvm alias default`, or a newer `nvm install` don't change it. If the pinned version is uninstalled, the newest of the same major is used, with a warning |
+| **Yarn** | Your global yarn and corepack setup stay as they are | Frappe has its own Yarn 1.22.22 in `~/.frappe-installer/tools/`, used first by `./with-node`, so `corepack enable` or `npm i -g yarn@4` can't swap it |
+| **npm** | `~/.npmrc` is never edited | The installer's npm uses a private copy of it without `prefix=` (which nvm refuses) |
+| **MySQL / MariaDB** | An install that would remove a package (for example, MariaDB replacing your MySQL) is refused, with the alternatives shown. The system MariaDB server's data, config, accounts and service are left alone | Each environment has its own database server process, data, port and admin login |
+| **Redis** | The system `redis-server` service isn't enabled, started or restarted | Each environment runs its own Redis on its own ports, so whatever uses port 6379 doesn't matter |
+| **Python** | System Python is untouched (uv-managed Python) | Each bench has its own venv, including time-zone data, so a system without `tzdata-legacy` can't break sites that use old names like `Asia/Calcutta` |
+
+One limit remains: all environments share the MariaDB **programs** installed by apt. If something
+upgrades the `mariadb-server` package, every environment's database server runs the new version
+after its next restart.
+
 Start an environment: `cd <bench> && ./start` (uses the right Node.js automatically).
+For any other command that needs Node.js, use `./with-node`, e.g. `./with-node bench build`.
+Even a plain `bench start` works: the Procfile runs `bench watch` and socketio through
+`./with-node`, so a terminal whose default Node.js is a different version can't break it.
 
 Remove an environment completely:
 
@@ -194,6 +220,35 @@ rm -rf "${bench}" ~/.frappe-installer/envs/"${id}"
 sudo rm -f /etc/nginx/conf.d/"$(basename "${bench}")".conf /etc/supervisor/conf.d/"$(basename "${bench}")".conf
 sudo supervisorctl update && sudo systemctl reload nginx
 ```
+
+## Fixing an Existing Install
+
+Something broken in a bench that's already installed? For example, every page shows an error,
+`bench start` stops right away, or styles are missing:
+
+```bash
+npx create-frappe@latest --repair                     # or: ./install-frappe.sh --repair
+npx create-frappe@latest --repair --path ~/frappe16   # pick the bench, when there are several
+```
+
+The same thing is the **Fix problems** choice when you run the installer without options and it
+finds Frappe. First it scans the bench and lists what's wrong, without changing anything:
+
+| It finds | It fixes it by |
+|---|---|
+| Node.js not pinned (`bench start` uses the terminal's Node) | writing `.nvmrc`, `./start`, `./with-node` and pointing the Procfile at them |
+| The needed Node.js version not installed | installing it with nvm (your default stays as it is) |
+| Broken Python environment | reinstalling its packages, or rebuilding it (the old one goes to `archived/envs/`) |
+| Missing Redis config | `bench setup redis` |
+| A site that can't reach its database, or was never fully set up (HTTP 500 on every page) | recreating it. The old folder goes to `archived/sites/` and the old database is kept |
+| Missing or incomplete frontend assets | `bench build` |
+| A site name that doesn't resolve | adding it to `/etc/hosts` (local installs) |
+| Temporary passwords left by a crashed run | removing them from `common_site_config.json` |
+
+Database and Redis services are started if they're stopped, migrations run, and every health
+check runs again. At the end each problem is reported as **Fixed** or **Still there**. Nothing is
+upgraded and no data is deleted. In scripts:
+`--non-interactive --repair --path ~/frappe16` (a broken site is then recreated without asking).
 
 ## Self-Healing and Fallbacks
 
@@ -253,28 +308,25 @@ Scripted maintenance of an existing bench:
 
 ## Project Structure
 
-The project has been heavily refactored from a monolithic script into modular components under the `lib/` directory:
+`install-frappe.sh` parses the options and runs the install stages; everything else lives in
+`lib/`, one module per concern:
 
-- `config/versions.yaml`: The source of truth for all version requirements.
-- `lib/constants.sh`: Global constants and parsed version matrix.
-- `lib/ui.sh`: Banner, spinner, prompts, and UI helpers.
-- `lib/logging.sh`: File-based logging with secret masking.
-- `lib/os.sh`: OS detection, hardware constraints, and network checks.
-- `lib/state.sh`: Environment registry, resume tracking, and discovery.
-- `lib/dependencies.sh`: Base system dependencies via `apt`.
-- `lib/python.sh`: `uv` and Python management.
-- `lib/node.sh`: `nvm`, Node.js, and Yarn management.
-- `lib/mariadb.sh`: Safe MariaDB installation, AppArmor recovery, and configuration.
-- `lib/redis.sh`: Redis installation and service checks.
-- `lib/bench.sh`: Bench CLI installation and `bench init`.
-- `lib/site.sh`: Site creation, hosts file mapping, and database migrations.
-- `lib/download.sh`: HTTPS-only downloads with SHA-256 verification.
-- `lib/isolation.sh`: environments — ids, port allocation, `./start`, isolation proof.
-- `lib/db_instance.sh`: a private MariaDB instance per environment (`frappe-db@<id>`).
-- `lib/lifecycle.sh`: Resume offer, existing-install actions, update and upgrade flows.
-- `lib/production.sh`: supervisor, nginx, HTTPS, firewall and production verification.
-- `lib/credentials.sh`: Atomic, secure credential generation in `<bench>/credentials/`.
-- `lib/verification.sh`: Post-installation health and HTTP readiness checks.
+| Module | What it does |
+|---|---|
+| `config/versions.yaml` | Documented version requirements (checked against `lib/constants.sh` by the tests) |
+| `lib/constants.sh` | Runtime version matrix, pinned downloads and their SHA-256 sums |
+| `lib/ui.sh`, `lib/logging.sh` | Terminal UI (banner, spinner, prompts) and the log file, with secret masking |
+| `lib/errors.sh`, `lib/heal.sh` | Failure screens and traps; recognising known failures and retrying them |
+| `lib/os.sh`, `lib/diagnostics.sh` | OS/CPU/disk/network checks; `--check`, `--doctor`, `--list` |
+| `lib/state.sh`, `lib/lifecycle.sh` | Environment registry and resume; repair / update / upgrade of existing benches |
+| `lib/repair.sh` | `--repair`: the read-only problem scan, extra bench fixes, the before/after report |
+| `lib/dependencies.sh`, `lib/python.sh`, `lib/node.sh`, `lib/wkhtmltopdf.sh` | apt packages, uv + Python, nvm + Node.js + Yarn, PDF support |
+| `lib/download.sh` | HTTPS-only downloads with SHA-256 verification |
+| `lib/mariadb.sh`, `lib/db_instance.sh`, `lib/redis.sh` | Shared MariaDB, the private instance per environment, Redis |
+| `lib/isolation.sh` | Environment ids, ports, `./start` and `./with-node`, the isolation proof |
+| `lib/bench.sh`, `lib/site.sh`, `lib/credentials.sh` | Bench CLI and `bench init`; site creation and repair; the credentials file |
+| `lib/production.sh`, `lib/verification.sh` | supervisor, nginx, HTTPS, firewall; the health checks at the end |
+| `tools/` | Manual last-resort MariaDB repairs (they ask before deleting anything) |
 
 ## Development & Testing
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# lib/diagnostics.sh — --check, --doctor, --list, --dry-run (Phase 2 stubs)
+# lib/diagnostics.sh — --check, --doctor, --list
 # ============================================================================
 # Sourced by install-frappe.sh. Never executed directly.
 
@@ -45,16 +45,5 @@ run_list() {
   ui_blank
   registry_init
   discover_environments
-  exit 0
-}
-
-run_dry_run() {
-  ui_banner
-  ui_line "${C_BOLD}${C_YELLOW}DRY RUN — No changes will be made${C_RESET}"
-  ui_blank
-  detect_os
-  check_internet
-  ui_blank
-  ui_info "Full --dry-run simulation will be implemented in Phase 2."
   exit 0
 }

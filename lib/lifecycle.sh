@@ -145,6 +145,23 @@ apply_cli_action() {
     bench="${INSTALL_PATH%/}/${BENCH_SUBDIR}"
   elif [[ "${#DISCOVERED_BENCHES[@]}" -eq 1 ]]; then
     bench="${DISCOVERED_BENCHES[0]}"
+  elif [[ "${#DISCOVERED_BENCHES[@]}" -gt 1 && "${NON_INTERACTIVE}" -ne 1 ]]; then
+    local -a cards=()
+    local b
+    for b in "${DISCOVERED_BENCHES[@]}"; do
+      cards+=("Frappe $(detect_bench_frappe_version "${b}")|$(ui_short_path "${b}")|Sites: $(bench_site_names "${b}")")
+    done
+    cards+=("Exit")
+    local pick
+    pick="$(ui_select "Which Frappe install?" 1 "${cards[@]}")"
+    if [[ "${pick}" -eq "${#cards[@]}" ]]; then
+      user_cancel "You chose Exit when picking which Frappe install to work on."
+    fi
+    bench="${DISCOVERED_BENCHES[pick-1]}"
+  elif [[ "${#DISCOVERED_BENCHES[@]}" -eq 0 ]]; then
+    fail_fatal "No existing Frappe install found on this machine (looked in the usual places)."
+    ui_line "  Point to it with --path, e.g. --path ~/frappe16"
+    exit 2
   else
     fail_fatal "--action needs --path when there isn't exactly one bench on this machine."
     exit 2
@@ -214,7 +231,17 @@ existing_environment_wizard() {
   local -a actions=() keys=()
   case "${ver}" in
     15|16)
-      actions+=("Keep & repair|Check and fix this setup|Nothing gets upgraded|Re-runs all health checks")
+      # A quick read-only scan, so the menu can say what is wrong.
+      repair_diagnose "${bench}" "$(bench_default_site "${bench}")" "${ver}" 2>/dev/null || true
+      if [[ "${#REPAIR_PROBLEMS[@]}" -gt 0 ]]; then
+        ui_blank
+        ui_warn "Frappe ${ver} at $(ui_short_path "${bench}") has problems:"
+        local p
+        for p in "${REPAIR_PROBLEMS[@]}"; do ui_line "    ${C_YELLOW}•${C_RESET} ${p}"; done
+        actions+=("Fix problems|${#REPAIR_PROBLEMS[@]} problem(s) found|Fixes them, keeps your data|Nothing gets upgraded")
+      else
+        actions+=("Check & repair|No problems found|Re-checks everything|Nothing gets upgraded")
+      fi
       keys+=(keep)
       actions+=("Update|Latest Frappe ${ver} fixes|Backup first, then update")
       keys+=(update)
@@ -337,7 +364,7 @@ _git_switch_app() {
   local refspec="+refs/heads/${branch}:refs/remotes/${remote}/${branch}"
   # Single-branch clones only track their original branch; track this one
   # too, so it can be its upstream (and later `bench update` can pull it).
-  if ! git -C "${dir}" config --get-all "remote.${remote}.fetch" | grep -qxF "${refspec}"; then
+  if ! git -C "${dir}" config --get-all "remote.${remote}.fetch" | grep -xF "${refspec}" >/dev/null; then
     git -C "${dir}" config --add "remote.${remote}.fetch" "${refspec}"
   fi
   git -C "${dir}" fetch --depth 1 "${remote}" "${refspec}"
@@ -347,7 +374,7 @@ _git_switch_app() {
 
 # _env_matches_python X.Y — the bench env runs Python X.Y.
 _env_matches_python() {
-  [[ -x env/bin/python ]] && env/bin/python --version 2>&1 | grep -q "^Python $1\."
+  [[ -x env/bin/python ]] && env/bin/python --version 2>&1 | grep "^Python $1\." >/dev/null
 }
 
 # upgrade_bench — 15 → 16 in place.
@@ -419,7 +446,7 @@ upgrade_bench() {
 # install_mode_label — human-readable action for summaries.
 install_mode_label() {
   case "${INSTALL_MODE}" in
-    keep)      echo "Keep & repair existing bench" ;;
+    keep)      echo "Fix problems in the existing bench (nothing upgraded, data kept)" ;;
     update)    echo "Update Frappe ${SELECTED_FRAPPE_VERSION}" ;;
     upgrade)   echo "Upgrade Frappe ${UPGRADE_FROM_VERSION:-15} → ${SELECTED_FRAPPE_VERSION} (after backup)" ;;
     alongside) echo "New install alongside existing Frappe" ;;

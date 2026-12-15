@@ -98,3 +98,29 @@ init_bench() {
   ui_ok "Bench created: ${BENCH_DIR}"
   update_state "bench_ready" "true"
 }
+
+# ---- Time-zone data inside the bench ------------------------------------------
+# Python's zoneinfo reads the system's /usr/share/zoneinfo, and falls back to
+# the `tzdata` package in the env. Newer Ubuntu/Debian moved old names such
+# as Asia/Calcutta out of the system tzdata (into tzdata-legacy), and a site
+# created with one then fails every request. The env's own tzdata has every
+# name, so the bench no longer depends on what the system (or another
+# project) has installed — and nothing system-wide is changed for it.
+bench_ensure_tzdata() {
+  [[ -x "${BENCH_DIR}/env/bin/python" ]] || return 0
+  if "${BENCH_DIR}/env/bin/python" -c "import tzdata" >/dev/null 2>&1; then
+    ui_skip "Time-zone data in the bench's Python environment"
+    return 0
+  fi
+  run_step "Adding time-zone data to the bench's Python environment" "pip install tzdata" \
+    _bench_pip_install tzdata
+}
+
+# _bench_pip_install PACKAGE... — into the bench's env (uv when available).
+_bench_pip_install() {
+  if command -v uv >/dev/null 2>&1; then
+    uv pip install --quiet --python "${BENCH_DIR}/env/bin/python" "$@"
+  else
+    "${BENCH_DIR}/env/bin/python" -m pip install --quiet "$@"
+  fi
+}

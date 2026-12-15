@@ -52,7 +52,7 @@ install_uv_and_python() {
   fi
 
   # ---- Install required Python -----------------------------------------------
-  if uv python list --only-installed 2>/dev/null | grep -q "cpython-${required_python}"; then
+  if uv python list --only-installed 2>/dev/null | grep "cpython-${required_python}" >/dev/null; then
     ui_skip "Python ${required_python} (managed by uv)"
   else
     run_step "Installing Python ${required_python} via uv" "uv python install" \

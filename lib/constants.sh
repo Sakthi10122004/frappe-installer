@@ -173,7 +173,23 @@ FRESH_MARIADB_INSTALL=0
 SUDO_KEEPALIVE_PID=""
 APT_UPDATED=0
 UV_BIN=""
-NVM_DIR_PATH="${HOME}/.nvm"
+# nvm: the user's own ~/.nvm when there is one (Frappe only *adds* Node
+# versions to it — never changes its default or the shell profile). Without
+# one, a private copy the user's shell never sees, so installing Frappe can't
+# change which Node.js other projects get.
+if [[ -s "${HOME}/.nvm/nvm.sh" ]]; then
+  NVM_DIR_PATH="${HOME}/.nvm"
+else
+  NVM_DIR_PATH="${INSTALLER_HOME}/nvm"
+fi
+# Frappe's own Yarn 1 (pinned), outside every Node.js's global packages, so a
+# project's `corepack enable` or `npm i -g yarn@4` can't swap it out — and
+# installing it changes no one's global yarn. ./with-node puts it first.
+YARN_VERSION="1.22.22"
+YARN_DIR="${INSTALLER_HOME}/tools/yarn-${YARN_VERSION}"
+# npm user config for the installer's own npm/nvm calls: ~/.npmrc without
+# prefix/globalconfig (which nvm refuses), so ~/.npmrc itself is never edited.
+INSTALLER_NPMRC="${INSTALLER_HOME}/npmrc"
 FRAPPE_DB_NAME=""
 FRAPPE_DB_USER=""
 FRAPPE_DB_PASSWORD=""

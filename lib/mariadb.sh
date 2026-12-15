@@ -66,9 +66,9 @@ install_mariadb() {
     ui_warn "Not upgrading automatically — an in-place major MariaDB upgrade can be destructive."
     ui_warn "Frappe may still work with this version; proceeding with existing installation."
   else
-    apt_update_once
-    run_step "Installing MariaDB server + client" "apt-get install mariadb" \
-      "${SUDO[@]}" "${APT_GET[@]}" install -y mariadb-server mariadb-client
+    # Never replaces an installed MySQL server (another project's): see
+    # apt_install_add_only.
+    apt_install_add_only "Installing MariaDB server + client" mariadb-server mariadb-client || return 1
     FRESH_MARIADB_INSTALL=1
   fi
 
@@ -360,15 +360,15 @@ configure_external_mariadb() {
 }
 
 check_mariadb_apparmor() {
-  if journalctl -k -n 200 2>/dev/null | grep -q 'apparmor="DENIED".*\(mariadbd\|mysqld\)'; then
+  if journalctl -k -n 200 2>/dev/null | grep 'apparmor="DENIED".*\(mariadbd\|mysqld\)' >/dev/null; then
     return 0
   fi
-  if journalctl -b -n 200 2>/dev/null | grep -q 'apparmor="DENIED".*\(mariadbd\|mysqld\)'; then
+  if journalctl -b -n 200 2>/dev/null | grep 'apparmor="DENIED".*\(mariadbd\|mysqld\)' >/dev/null; then
     return 0
   fi
   # On Ubuntu 26.04+, check if any MariaDB/MySQL AppArmor profile is loaded
   if command -v aa-status >/dev/null 2>&1; then
-    if "${SUDO[@]}" aa-status 2>/dev/null | grep -qiE 'mariadbd|mysqld'; then
+    if "${SUDO[@]}" aa-status 2>/dev/null | grep -iE 'mariadbd|mysqld' >/dev/null; then
       return 0
     fi
   fi

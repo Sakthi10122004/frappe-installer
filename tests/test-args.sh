@@ -44,6 +44,7 @@ run_case() {
     echo \"NON_INTERACTIVE=\${NON_INTERACTIVE}\"
     echo \"SELECTED_FRAPPE_VERSION=\${SELECTED_FRAPPE_VERSION}\"
     echo \"RUN_MODE=\${RUN_MODE}\"
+    echo \"CLI_ACTION=\${CLI_ACTION}\"
   " 2>/dev/null
 }
 
@@ -84,13 +85,15 @@ echo "== --list =="
 out="$(run_case '--list')"
 assert_eq "list mode" "RUN_MODE=list" "$(echo "${out}" | grep ^RUN_MODE=)"
 
-echo "== --dry-run =="
-out="$(run_case '--dry-run')"
-assert_eq "dry-run mode" "RUN_MODE=dry-run" "$(echo "${out}" | grep ^RUN_MODE=)"
+echo "== --dry-run (never implemented: refused, pointing to --check) =="
+run_case '--dry-run' >/dev/null; assert_eq "dry-run refused (exit 2)" "2" "$?"
 
-echo "== --repair =="
-out="$(run_case '--repair')"
-assert_eq "repair mode" "RUN_MODE=repair" "$(echo "${out}" | grep ^RUN_MODE=)"
+echo "== --repair / --action repair|fix|keep → the repair (keep) mode =="
+for a in '--repair' '--fix' '--action repair' '--action fix' '--action keep' '--action=repair'; do
+  out="$(run_case "${a}")"
+  assert_eq "${a}" "CLI_ACTION=keep" "$(echo "${out}" | grep ^CLI_ACTION=)"
+done
+run_case '--action bogus' >/dev/null; assert_eq "unknown action refused (exit 2)" "2" "$?"
 
 echo "== combined flags =="
 out="$(run_case '--version 16 --site custom.local --non-interactive --path /opt/frappe')"

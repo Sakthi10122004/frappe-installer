@@ -13,10 +13,9 @@
 #   ./install-frappe.sh --site mysite.local    # custom site name
 #   ./install-frappe.sh --non-interactive      # no prompts
 #   ./install-frappe.sh --check                # system check (no changes)
-#   ./install-frappe.sh --doctor               # diagnostics
+#   ./install-frappe.sh --doctor --component mariadb   # diagnose MariaDB
 #   ./install-frappe.sh --list                 # list environments
-#   ./install-frappe.sh --dry-run              # simulate (no changes)
-#   ./install-frappe.sh --repair               # repair broken install
+#   ./install-frappe.sh --repair               # find and fix problems in an existing install
 #   ./install-frappe.sh --help                 # show help
 #
 # See README.md for full documentation.
@@ -53,9 +52,8 @@ source "${SCRIPT_DIR}/lib/bench.sh"
 source "${SCRIPT_DIR}/lib/site.sh"
 source "${SCRIPT_DIR}/lib/credentials.sh"
 source "${SCRIPT_DIR}/lib/verification.sh"
-source "${SCRIPT_DIR}/lib/recovery.sh"
+source "${SCRIPT_DIR}/lib/repair.sh"
 source "${SCRIPT_DIR}/lib/diagnostics.sh"
-source "${SCRIPT_DIR}/lib/apps.sh"
 source "${SCRIPT_DIR}/lib/lifecycle.sh"
 source "${SCRIPT_DIR}/lib/production.sh"
 
@@ -84,15 +82,19 @@ OPTIONS:
   --no-firewall        Production: don't enable ufw
   --no-fallback        Fail instead of falling back to the shared MariaDB server
                        when this environment's private database can't be created
-  --action ACTION      Existing bench at --path: keep | update | upgrade
+  --repair             Find and fix problems in an existing Frappe install
+                       (same as --action repair). Nothing is upgraded and no
+                       data is deleted. Several benches: it asks which one
+                       (in scripts, add --path).
+  --action ACTION      Existing bench at --path: repair | update | upgrade
+                       (keep = repair)
   --non-interactive    Never prompt. Fail instead of asking.
   --no-animation       Plain, static output (also: FRAPPE_INSTALLER_NO_ANIMATION=1;
                        NO_COLOR=1 turns off colors too).
   --check              System check — make no changes, report status.
-  --doctor             Diagnose common problems and suggest fixes.
+  --doctor --component mariadb
+                       Diagnose MariaDB problems and suggest fixes.
   --list               List all detected Frappe environments.
-  --dry-run            Simulate installation — make zero changes.
-  --repair             Attempt to repair a broken installation.
   -h, --help           Show this help and exit.
 
 EXAMPLES:
@@ -104,6 +106,7 @@ EXAMPLES:
   ${INSTALLER_RERUN} --non-interactive --env prod --version 16 \
       --domain erp.example.com --letsencrypt-email admin@example.com
   ${INSTALLER_RERUN} --non-interactive --env local --path ~/frappe15 --action upgrade --version 16
+  ${INSTALLER_RERUN} --repair --path ~/frappe16
 
 Re-running this script is safe: it detects what is already installed and
 configured, and only performs the steps that are still needed.
@@ -111,7 +114,7 @@ EOF
 }
 
 parse_args() {
-  RUN_MODE="install"  # install, check, doctor, list, dry-run, repair
+  RUN_MODE="install"  # install, check, doctor, list
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -169,10 +172,12 @@ parse_args() {
         DOCTOR_COMPONENT="${1#*=}"; shift ;;
       --list)
         RUN_MODE="list"; shift ;;
+      --repair|--fix)
+        CLI_ACTION="repair"; shift ;;
       --dry-run)
-        RUN_MODE="dry-run"; shift ;;
-      --repair)
-        RUN_MODE="repair"; shift ;;
+        # Announced in early versions, never implemented.
+        echo "Error: --dry-run is not available. Use --check for a system check that changes nothing." >&2
+        exit 2 ;;
       -h|--help)
         print_help; exit 0 ;;
       *)
@@ -205,9 +210,10 @@ parse_args() {
   # Validate --action if specified
   if [[ -n "${CLI_ACTION}" ]]; then
     case "${CLI_ACTION}" in
-      keep|update|upgrade) : ;;
+      keep|repair|fix) CLI_ACTION="keep" ;;   # one mode: fix what's broken, keep the rest
+      update|upgrade) : ;;
       *)
-        echo "Error: --action must be keep, update or upgrade (got '${CLI_ACTION}')" >&2
+        echo "Error: --action must be repair, update or upgrade (got '${CLI_ACTION}')" >&2
         exit 2
         ;;
     esac
@@ -273,6 +279,9 @@ main_install() {
   prompt_admin_password
   save_state
 
+  # Repair: name the problems before anything changes
+  repair_report_before
+
   # Show summary and confirm
   show_installation_summary
 
@@ -314,6 +323,8 @@ main_install() {
   ui_stage "Bench preparation"
   install_bench_cli
   init_bench
+  repair_bench_files             # repair mode: Python env, Redis config
+  bench_ensure_tzdata            # time zones from the bench, not the system
   env_apply_ports
   env_write_start_script
   case "${INSTALL_MODE}" in
@@ -346,6 +357,7 @@ main_install() {
   # ---- Stage 10: Verification -----------------------------------------------
   ui_stage "Verification"
   verify_all
+  repair_report_after            # repair mode: fixed / still there
 
   # ---- Final output ---------------------------------------------------------
   # `if !` keeps a failed verification from also firing the ERR trap, which
@@ -391,8 +403,6 @@ main() {
     check)   run_check ;;
     doctor)  run_doctor ;;
     list)    run_list ;;
-    dry-run) run_dry_run ;;
-    repair)  run_repair ;;
     install)
       ui_banner
       log_init

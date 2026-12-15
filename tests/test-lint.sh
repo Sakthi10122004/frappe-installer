@@ -26,6 +26,15 @@ for path in sorted(glob.glob("lib/*.sh")) + ["install-frappe.sh"]:
                 and "|| true" not in s and "|| echo" not in s):
             print(f"{path}:{start + 1}: {s[:110]}")
         i += 1
+    # `cmd | grep -q …` under pipefail: grep quits at the first match, cmd
+    # gets SIGPIPE (exit 141) and the whole test reads as false — this hid
+    # tzdata-legacy (and could make a used port look free). Use
+    # `grep … >/dev/null`, which reads all input. (`bash -c "…"` strings run
+    # without pipefail; `echo/printf … |` and here-strings can't SIGPIPE.)
+    for n, line in enumerate(lines):
+        if (re.search(r"\|\s*grep\s+(-[A-Za-z]*q[A-Za-z]*|-q)\b", line)
+                and not re.search(r"bash -c|^\s*#|(echo|printf)\s[^|]*\|\s*grep", line)):
+            print(f"{path}:{n + 1}: '| grep -q' under pipefail can fail with SIGPIPE — use 'grep … >/dev/null'")
     # `x=$?` right after `fi`: $? is then the if's status (0 when the
     # condition was false) — this once made failed steps report success.
     for n in range(1, len(lines)):

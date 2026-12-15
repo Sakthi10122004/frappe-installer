@@ -87,12 +87,40 @@ if [[ "${VIA_NPM:-0}" == "1" ]]; then
   launch=(npm exec --yes --package=/opt/create-frappe.tgz -- create-frappe)
 fi
 
+# Another project's settings in the same account — the install must leave
+# them exactly as they are: an ~/.npmrc with a global prefix (which nvm
+# refuses; the old installer commented it out) and the shell profiles (the
+# old installer added nvm to ~/.bashrc and set nvm's default Node.js).
+# shellcheck disable=SC2016  # expanded inside the container
+docker exec -u frappe "${name}" bash -c '
+  printf "prefix=\$HOME/.npm-global\n" > ~/.npmrc
+  touch ~/.bashrc ~/.profile
+  sha256sum ~/.bashrc ~/.profile ~/.npmrc > /tmp/neighbours.sha256' || exit 1
+
 echo "==> Installing Frappe ${version} (${env_type}) via ${launch[*]} — $*"
 start=$(date +%s)
 docker exec -u frappe -w /home/frappe -e TERM=dumb "${name}" \
   "${launch[@]}" --non-interactive --no-fallback --env "${env_type}" --version "${version}" "$@"
 rc=$?
 echo "==> Installer exit code: ${rc} after $(( $(date +%s) - start ))s"
+
+# BREAK=1: damage the install the way real ones break, so the second run
+# (--repair) has something to fix: the site's users gone (an interrupted
+# new-site: HTTP 500 on every page), ./with-node gone (unpinned Node.js) and
+# the built JS bundles gone (an interrupted build). The repair run's own
+# verification then has to pass.
+if [[ "${rc}" -eq 0 && "${BREAK:-0}" == "1" ]]; then
+  echo "==> Breaking the install (users, with-node, JS bundles) before repairing it"
+  # shellcheck disable=SC2016  # expanded inside the container
+  docker exec -u frappe -w "/home/frappe/frappe${version}/frappe-bench" -e TERM=dumb "${name}" bash -c '
+    set -e
+    export PATH="$HOME/.local/bin:$PATH"
+    site="$(python3 -c "import json; print(json.load(open(\"sites/common_site_config.json\"))[\"default_site\"])")"
+    bench --site "${site}" mariadb -e "DELETE FROM tabUser WHERE name IN (\"Administrator\", \"Guest\");"
+    rm -f with-node
+    rm -f sites/assets/frappe/dist/js/*.js
+  ' || exit 1
+fi
 
 # Optional second run on the same machine (e.g. an upgrade).
 if [[ "${rc}" -eq 0 && -n "${THEN:-}" ]]; then
@@ -103,6 +131,20 @@ if [[ "${rc}" -eq 0 && -n "${THEN:-}" ]]; then
     "${launch[@]}" --non-interactive --no-fallback --env "${env_type}" ${THEN}
   rc=$?
   echo "==> Second run exit code: ${rc} after $(( $(date +%s) - start ))s"
+fi
+
+# Nothing outside the environments changed for other projects.
+if [[ "${rc}" -eq 0 ]]; then
+  echo "==> Checking other projects' settings are untouched (~/.bashrc, ~/.profile, ~/.npmrc)"
+  if ! docker exec -u frappe "${name}" sha256sum -c --quiet /tmp/neighbours.sha256; then
+    echo "==> FAIL: the installer changed another project's settings"
+    rc=1
+  fi
+  # shellcheck disable=SC2016  # expanded inside the container
+  if docker exec -u frappe "${name}" bash -c '[ -s ~/.nvm/alias/default ] || [ -s ~/.frappe-installer/nvm/alias/default ]'; then
+    echo "==> FAIL: the installer set nvm's default Node.js (every terminal's Node)"
+    rc=1
+  fi
 fi
 
 if [[ "${rc}" -ne 0 ]]; then

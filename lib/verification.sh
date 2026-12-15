@@ -98,8 +98,7 @@ verify_all() {
       _vwarn "Isolation reduced: using the shared MariaDB server (private database failed: ${DB_FALLBACK_REASON:0:70})"
     fi
   fi
-  verify_check "Redis responds to PING" \
-    bash -c "[[ \"\$(redis-cli ping)\" == 'PONG' ]]"
+  _verify_bench_redis
   verify_check "Bench CLI works" bash -c "bench --version"
   verify_check "Frappe app on ${FRAPPE_BRANCH} branch" \
     bash -c "cd '${BENCH_DIR}/apps/frappe' && git rev-parse --abbrev-ref HEAD | grep -q '${FRAPPE_BRANCH}'"
@@ -107,8 +106,11 @@ verify_all() {
     bash -c "[[ -d '${BENCH_DIR}/sites/${SITE_NAME}' ]]"
   verify_check "Site database accessible" \
     bash -c "cd '${BENCH_DIR}' && bench --site '${SITE_NAME}' mariadb -e 'SELECT 1;'"
-  verify_check "Administrator user provisioned" \
-    bash -c "cd '${BENCH_DIR}' && bench --site '${SITE_NAME}' mariadb -e \"SELECT name FROM tabUser WHERE name='Administrator';\" | grep -q Administrator"
+  # A `bench new-site` that was interrupted leaves a database that connects
+  # and has its tables, but no users — every page then fails with HTTP 500.
+  verify_check "Administrator and Guest users provisioned" site_install_complete "${SITE_NAME}"
+  verify_check "Frappe app installed on ${SITE_NAME}" \
+    bash -c "cd '${BENCH_DIR}' && bench --site '${SITE_NAME}' list-apps 2>/dev/null | grep -q '^frappe'"
   verify_check "Frontend assets built" \
     bash -c "[[ -s '${BENCH_DIR}/sites/assets/assets.json' ]]"
   verify_check "site_config.json valid JSON" \
@@ -140,17 +142,18 @@ verify_all() {
   update_state "verification_complete" "true"
 }
 
-# _verify_terminal_node MAJOR — `bench start` runs in the user's terminal, not
-# in the installer. The bench's ./start picks the environment's own Node
-# from .nvmrc (no machine-wide default involved); check it really does, and
-# remind to use it when this terminal's plain `node` is a different version.
+# _verify_terminal_node MAJOR — Frappe runs from the user's terminal, not
+# from the installer. The bench's ./with-node (used by ./start and by the
+# Procfile's watch/socketio) picks the environment's own Node from .nvmrc
+# (no machine-wide default involved); check it really does, from a clean
+# environment, and remind to use ./start when this terminal's plain `node`
+# is a different version.
 VERIFY_NOTES=()
 _verify_terminal_node() {
   local required="$1" via_start current
   via_start="$(env -i HOME="${HOME}" USER="${USER:-$(id -un)}" TERM=dumb \
       PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-      bash -c 'cd "$1" && export NVM_DIR="$HOME/.nvm" && . "$NVM_DIR/nvm.sh" \
-               && nvm use --silent "$(cat .nvmrc)" >/dev/null && node --version' _ "${BENCH_DIR}" \
+      bash -c 'cd "$1" && ./with-node node --version' _ "${BENCH_DIR}" \
       2>/dev/null < /dev/null | tail -n 1 || true)"
   if [[ "${via_start}" == v${required}.* ]]; then
     _vpass "./start uses this environment's Node.js ${via_start}"
@@ -161,7 +164,27 @@ _verify_terminal_node() {
   current="$(PATH="${INSTALLER_ORIGINAL_PATH:-${PATH}}" command -v node >/dev/null 2>&1 \
       && PATH="${INSTALLER_ORIGINAL_PATH:-${PATH}}" node --version 2>/dev/null || true)"
   if [[ "${current}" != v${required}.* ]]; then
-    VERIFY_NOTES+=("Start Frappe with ./start — it uses Node.js ${required} for this environment. A plain 'bench start' in this terminal would use Node.js ${current:-(none)} and fail.")
+    VERIFY_NOTES+=("Start Frappe with ./start — it uses Node.js ${required} for this environment. This terminal's own Node.js is ${current:-(none)}; for other Node commands (e.g. bench build) use ./with-node, e.g. ./with-node bench build.")
+  fi
+}
+
+# _verify_bench_redis — this environment's own Redis (cache + queue, from
+# config/redis_*.conf) starts and answers; the system Redis isn't involved.
+_verify_bench_redis() {
+  local conf port ports="" ok=1
+  bench_redis_start
+  for conf in redis_cache redis_queue; do
+    port="$(awk '$1 == "port" {print $2}' "${BENCH_DIR}/config/${conf}.conf" 2>/dev/null || true)"
+    if [[ -z "${port}" ]] || [[ "$(redis-cli -p "${port}" ping 2>/dev/null || true)" != "PONG" ]]; then
+      ok=0
+    fi
+    ports+="${ports:+/}${port:-?}"
+  done
+  bench_redis_stop
+  if [[ "${ok}" -eq 1 ]]; then
+    _vpass "Redis of this environment answers (ports ${ports})"
+  else
+    _vfail "Redis of this environment answers (ports ${ports}) — see config/redis_*.conf"
   fi
 }
 
@@ -179,10 +202,10 @@ _vfailed() {
 _verify_highlights() {
   local -a h=()
   [[ -n "${HTTP_PROOF}" ]] && h+=("${HTTP_PROOF}")
-  if ! _vfailed "Site database accessible" && ! _vfailed "Administrator user provisioned"; then
+  if ! _vfailed "Site database accessible" && ! _vfailed "Administrator and Guest users provisioned"; then
     h+=("Database connected · Administrator account created")
   fi
-  if ! _vfailed "MariaDB running" && ! _vfailed "Redis responds" && ! _vfailed "Frontend assets built"; then
+  if ! _vfailed "MariaDB running" && ! _vfailed "Redis of this environment" && ! _vfailed "Frontend assets built"; then
     h+=("MariaDB, Redis and frontend assets all working")
   fi
   local w security_ok=1
@@ -195,6 +218,9 @@ _verify_highlights() {
     h+=("Security: database local-only, credentials private")
   fi
   if [[ -n "${ISOLATION_PROOF:-}" ]]; then h+=("${ISOLATION_PROOF}"); fi
+  if [[ "${REPAIR_FIXED_COUNT:-0}" -gt 0 ]]; then
+    h+=("Repaired ${REPAIR_FIXED_COUNT} problem(s) in the existing install")
+  fi
   if [[ "${#HEALED_STEPS[@]}" -gt 0 ]]; then
     h+=("Self-healed ${#HEALED_STEPS[@]} problem(s) along the way (details in the log)")
   fi
@@ -264,15 +290,20 @@ _verify_http_health() {
   # be talking to that process anyway.
   if port_in_use "${WEB_PORT}"; then
     _vwarn "HTTP check skipped: port ${WEB_PORT} is used by another process"
-    ui_line "  ${C_DIM}Free the port, then: cd \"${BENCH_DIR}\" && bench start${C_RESET}"
+    ui_line "  ${C_DIM}Free the port, then: cd \"${BENCH_DIR}\" && ./start${C_RESET}"
     return 0
   fi
 
   nvm_load
   ensure_free_socketio_port 2>/dev/null || true
 
-  # Primary Method: bench start
-  _start_probe_server bench start
+  # Primary method: ./start — exactly what the user will run (the Node.js of
+  # this environment, not the installer's). Older benches without it: bench start.
+  if [[ -x "${BENCH_DIR}/start" ]]; then
+    _start_probe_server ./start
+  else
+    _start_probe_server bench start
+  fi
   _wait_for_http 15 && http_ok=1
   _stop_probe_server
 
@@ -426,8 +457,9 @@ print_final_output() {
     ui_summary_header "START FRAPPE"
     ui_blank
     ui_line "  cd \"${BENCH_DIR}\""
-    ui_line "  bench start"
+    ui_line "  ./start"
     ui_blank
+    ui_line "  ${C_DIM}(./start uses this environment's Node.js ${FRAPPE_CONFIG[node]}, whatever your terminal's default is)${C_RESET}"
     ui_line "  Then open: ${url}"
   fi
 
@@ -439,9 +471,12 @@ print_final_output() {
 
   # Command reference
   ui_summary_header "COMMAND REFERENCE"
+  local start_cmd="./start                      # local: start Frappe (right Node.js)"
+  [[ "${ENVIRONMENT_TYPE:-}" == "prod" ]] && start_cmd="sudo supervisorctl status     # production: running under supervisor"
   cat <<EOF
   cd "${BENCH_DIR}"
-  bench start
+  ${start_cmd}
+  ./with-node bench build      # any Node command with this environment's Node.js
   bench --version
   bench version
   bench list-sites

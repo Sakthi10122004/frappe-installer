@@ -227,14 +227,14 @@ check_memory() {
 # port_in_use PORT — true if something is listening on PORT.
 port_in_use() {
   local port="$1"
-  ss -tln 2>/dev/null | grep -q ":${port} " || \
-    netstat -tln 2>/dev/null | grep -q ":${port} "
+  ss -tln 2>/dev/null | grep ":${port} " >/dev/null || \
+    netstat -tln 2>/dev/null | grep ":${port} " >/dev/null
 }
 
 check_port() {
   local port="${1:-8000}"
-  if ss -tlnp 2>/dev/null | grep -q ":${port} " || \
-     netstat -tlnp 2>/dev/null | grep -q ":${port} "; then
+  if ss -tlnp 2>/dev/null | grep ":${port} " >/dev/null || \
+     netstat -tlnp 2>/dev/null | grep ":${port} " >/dev/null; then
     ui_warn "Port ${port} is already in use."
     ui_line "  Another process is already listening on port ${port}."
     ui_line "  Frappe uses this port by default."

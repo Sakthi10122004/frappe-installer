@@ -1,5 +1,88 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Fix an existing Frappe install:** `--repair` (or `--action repair`), and a **Fix problems**
+  choice in the "Frappe found" menu. It first scans the bench and lists what's wrong, without
+  changing anything:
+  - Node.js not pinned, or the needed version not installed
+  - a broken Python environment
+  - missing Redis config
+  - temporary passwords left behind by a crashed run
+  - a site that can't reach its database, or was never fully set up
+  - a site name that doesn't resolve
+  - missing or incomplete frontend assets
+
+  It then fixes them and reruns every health check. At the end it reports each problem as
+  *Fixed* or *Still there*. Nothing is upgraded and no data is deleted: a site that has to be
+  recreated is archived first. With several benches it asks which one to fix
+  (`--path` in scripts).
+
+### Changed: other projects can't affect Frappe, and Frappe can't affect them
+
+- **nvm:** the installer no longer edits `~/.bashrc`/`~/.zshrc` or sets nvm's default Node.js,
+  which used to change the Node.js in every terminal. Without your own `~/.nvm`, it uses a
+  private copy in `~/.frappe-installer/nvm`.
+- **Node.js:** `.nvmrc` pins the exact version, and `./with-node` puts it on PATH without
+  loading nvm. Another project's `nvm install`, `nvm use` or `nvm alias default` doesn't change
+  it. If that project uninstalls the version, the newest of the same major is used, with a
+  warning, and `--repair` reports it.
+- **Yarn:** Frappe has its own Yarn 1.22.22 in `~/.frappe-installer/tools/` instead of
+  `npm install -g yarn`. Corepack or Yarn 4 elsewhere can't swap it, and your global yarn is
+  untouched.
+- **`~/.npmrc`:** never edited anymore. Before, its `prefix=` line was commented out. The
+  installer now uses a private copy without that line.
+- **apt:** installs are simulated first. If one would remove a package (for example,
+  `mariadb-server` replacing another project's MySQL), it's refused, the packages are named,
+  and the alternatives are shown. wkhtmltopdf is installed the same way (no more
+  `dpkg -i` + `apt-get install -f`).
+- **Redis:** the system `redis-server` service is no longer enabled or started. Environments
+  run their own Redis, and the health check now tests that.
+- **Time zones:** each bench's Python environment gets its own `tzdata`, so sites using old
+  names like `Asia/Calcutta` work even when the system has no `tzdata-legacy`.
+
+### Fixed
+
+- **The time-zone self-heal never worked on newer Ubuntu.** It checked for `tzdata-legacy` with
+  `apt-cache policy … | grep -q`. Under `pipefail`, `grep` quitting early makes `apt-cache` exit
+  with SIGPIPE (141), so the check read as false and only `tzdata` was reinstalled. It now adds
+  the data to the bench instead. The same pattern was fixed in several other places, including the
+  port-in-use check, which could report a used port as free. A lint test now rejects it.
+- **A half-created site is no longer taken for a working one.** If `bench new-site` was
+  interrupted (Ctrl+C, a crash, the wrong Node.js), the site's database connects and has its
+  tables but no users, so every page fails with HTTP 500. Re-running the installer now detects
+  this and offers to recreate the site. The old folder is moved to `archived/sites` and the old
+  database is left untouched. Non-interactive runs recreate it automatically.
+- **Verification checks the site is really installed:** both the Administrator and Guest users
+  must exist, and the frappe app must be installed on the site.
+- **`bench start` no longer breaks when the terminal's default Node.js is a different version.**
+  A new `<bench>/with-node` runs any command with the environment's Node.js. `./start` uses it,
+  and so do the Procfile's `watch` and `socketio` processes. Re-running the installer on an
+  existing bench (Keep & repair) adds both scripts.
+- The success screen and the command reference now say `./start`, not `bench start`.
+- The HTTP health check now starts the site with `./start`, the command users will actually run.
+- A site recreated during a re-run now asks for its new Administrator password. Before, this
+  step was skipped because the old folder still existed, so `bench new-site` stopped and waited
+  for a password it couldn't be given.
+- Frontend assets are rebuilt when the manifest lists bundles that are missing (an interrupted
+  `bench build`), not only when there is no manifest at all.
+- `tools/fix_mariadb.sh` (purges the MariaDB server) now asks you to type `DELETE ALL DATABASES`
+  and lists the databases you'd lose first. All the `tools/` scripts refuse to run without root.
+
+### Removed
+
+- `--dry-run`: it was listed in `--help` but never implemented. It now stops with a pointer to
+  `--check`.
+
+### Internal
+
+- `tests/test-version-matrix.sh` checks every value in `config/versions.yaml` against
+  `lib/constants.sh`, so the two can't drift apart.
+- New `tests/test-site.sh` and `tests/test-repair.sh`; removed the unused `lib/apps.sh` and `lib/recovery.sh` placeholders.
+- The README now documents arm64 support (not yet tested in CI) and has an up-to-date module list.
+
 ## 1.0.0-rc.1 — 2026-10-22
 
 **Release candidate for 1.0.0.** Feature-complete and tested on every supported

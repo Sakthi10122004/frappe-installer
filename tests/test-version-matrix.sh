@@ -40,6 +40,33 @@ assert_eq "v16 yarn" "1" "${FRAPPE_16_CONFIG[yarn]}"
 assert_eq "v16 ubuntu_min" "24.04" "${FRAPPE_16_CONFIG[ubuntu_min]}"
 assert_eq "v16 debian_min" "13" "${FRAPPE_16_CONFIG[debian_min]}"
 
+echo "== config/versions.yaml matches lib/constants.sh (no drift) =="
+# The YAML is the documented reference; constants.sh is what runs. Every
+# value in the YAML must equal its runtime copy. (Simple line parser: the
+# file is flat key: "value" pairs under frappe.<version>, no yaml module.)
+while IFS=$'\t' read -r ver key val; do
+  case "${key}" in
+    bench_install) assert_eq "v${ver} bench pin = BENCH_CLI_VERSION" "${val##*==}" "${BENCH_CLI_VERSION}" ;;
+    nvm)           assert_eq "v${ver} nvm = NVM_VERSION" "${val}" "${NVM_VERSION}" ;;
+    *)
+      declare -n cfg="FRAPPE_${ver}_CONFIG"
+      assert_eq "v${ver} ${key}" "${val}" "${cfg[${key}]:-<missing in constants.sh>}"
+      unset -n cfg ;;
+  esac
+done < <(python3 - <<'PYEOF'
+import re
+ver = None
+for line in open("config/versions.yaml"):
+    line = line.split("#", 1)[0].rstrip()
+    m = re.match(r'^  "(\d+)":$', line)
+    if m:
+        ver = m.group(1); continue
+    m = re.match(r'^\s+(\w+):\s*"([^"]*)"$', line)
+    if ver and m:
+        print(f"{ver}\t{m.group(1)}\t{m.group(2)}")
+PYEOF
+)
+
 echo "== Version matrix consistency =="
 assert_eq "both versions have same mariadb_min" "${FRAPPE_15_CONFIG[mariadb_min]}" "${FRAPPE_16_CONFIG[mariadb_min]}"
 

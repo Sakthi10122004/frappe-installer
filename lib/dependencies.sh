@@ -14,6 +14,48 @@ apt_update_once() {
   fi
 }
 
+# ---- apt: add only, never remove ------------------------------------------------
+# The system layer is shared with every other project on the machine, so the
+# installer may only ADD packages. Some installs would make apt remove
+# something instead — the classic case: mariadb-server replaces an installed
+# MySQL server that another project uses. Each install is simulated first;
+# if apt plans to remove anything, nothing is installed and the user is told
+# exactly what would have gone, and what to do instead.
+
+# apt_removals PACKAGE_OR_DEB... — the packages apt would remove to install
+# these (one per line; empty when the install only adds).
+apt_removals() {
+  local sim=""
+  sim="$(LC_ALL=C apt-get -s -o Debug::NoLocking=1 install -y "$@" 2>&1 || true)"
+  awk '$1 == "Remv" { print $2 }' <<< "${sim}"
+}
+
+# apt_install_add_only LABEL PACKAGE_OR_DEB... — install, unless that would
+# remove an installed package (then explain, change nothing, return 1).
+apt_install_add_only() {
+  local label="$1"; shift
+  apt_update_once
+  local removals=""
+  removals="$(apt_removals "$@")"
+  if [[ -n "${removals}" ]]; then
+    local list
+    list="$(tr '\n' ' ' <<< "${removals}" | sed 's/ *$//')"
+    log_only "apt would remove (${list}) to install: $*"
+    fail_fatal "Installing $* would REMOVE packages other software uses: ${list}"
+    ui_line "  The installer never removes or replaces system packages, so nothing was changed."
+    if grep -qiE '^mysql-' <<< "${removals}"; then
+      ui_line "  MySQL is installed (another project?), and MariaDB can't be installed next to it."
+      ui_line "  Use MariaDB without installing it here, e.g. in Docker, then point Frappe at it:"
+      ui_line "    ${INSTALLER_RERUN} --doctor --component mariadb    (choose: external server)"
+    else
+      ui_line "  Remove or reconfigure those packages yourself if you're sure, then re-run."
+    fi
+    return 1
+  fi
+  run_step "${label}" "apt-get install $*" \
+    "${SUDO[@]}" "${APT_GET[@]}" install -y "$@"
+}
+
 # apt_install_missing PACKAGE... — install only packages that aren't already installed.
 apt_install_missing() {
   local -a missing=()
@@ -25,10 +67,7 @@ apt_install_missing() {
     return 0
   fi
 
-  apt_update_once
-  run_step "Installing packages (${#missing[@]} missing)" \
-    "apt-get install ${missing[*]}" \
-    "${SUDO[@]}" "${APT_GET[@]}" install -y "${missing[@]}"
+  apt_install_add_only "Installing packages (${#missing[@]} missing)" "${missing[@]}"
 }
 
 # ---- Bootstrap essentials ------------------------------------------------------
@@ -120,7 +159,7 @@ install_optional_packages() {
   local -a wanted=()
   for p in "${OPTIONAL_PACKAGES[@]}"; do
     dpkg -s "${p}" >/dev/null 2>&1 && continue
-    if apt-cache policy "${p}" 2>/dev/null | grep -qE "Candidate: [0-9]"; then
+    if apt-cache policy "${p}" 2>/dev/null | grep -E "Candidate: [0-9]" >/dev/null; then
       wanted+=("${p}")
     fi
   done

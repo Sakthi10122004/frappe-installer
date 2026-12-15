@@ -51,10 +51,24 @@ heal_step() {
     APT_UPDATED=1
 
   elif _seen "zoneinfonotfounderror|no time zone found with key"; then
-    fix="time-zone data was missing — installed tzdata (and tzdata-legacy for old names like Asia/Calcutta)"
-    local -a tz=(tzdata)
-    if apt-cache policy tzdata-legacy 2>/dev/null | grep -qE "Candidate: [0-9]"; then tz+=(tzdata-legacy); fi
-    "${SUDO[@]}" "${APT_GET[@]}" install -y "${tz[@]}" >> "${LOG_FILE}" 2>&1 || true
+    # Fixed inside the bench (its env gets the tzdata package, which has
+    # every name, old ones like Asia/Calcutta included): nothing system-wide
+    # changes. Only without a bench env yet, the system's tzdata-legacy.
+    if [[ -x "${BENCH_DIR:-}/env/bin/python" ]] && _bench_pip_install tzdata >> "${LOG_FILE}" 2>&1; then
+      fix="time-zone data was missing — added it to the bench's own Python environment"
+    else
+      # (Read the policy into a variable first: `apt-cache … | grep -q`
+      # under pipefail fails when grep exits early, which hid tzdata-legacy.)
+      local policy=""
+      policy="$(apt-cache policy tzdata-legacy 2>/dev/null || true)"
+      if [[ "${policy}" =~ Candidate:\ [0-9] ]]; then
+        "${SUDO[@]}" "${APT_GET[@]}" install -y tzdata tzdata-legacy >> "${LOG_FILE}" 2>&1 || true
+        fix="time-zone data was missing — installed tzdata-legacy (old names like Asia/Calcutta)"
+      else
+        "${SUDO[@]}" "${APT_GET[@]}" install -y tzdata >> "${LOG_FILE}" 2>&1 || true
+        fix="time-zone data was missing — installed tzdata"
+      fi
+    fi
 
   elif _seen "could not resolve|temporary failure in name resolution|timed? ?out|connection (reset|refused|closed)|network is unreachable|econnreset|etimedout|eai_again|socket hang up|remote end hung up|early eof|rpc failed|ssl_error|ssl connect error|tls handshake timeout|unexpected eof while reading|http (502|503|504)|status code (502|503|504)|failed to fetch|readtimeouterror|connectionerror|could not connect"; then
     fix="network glitch — waited and retrying"

@@ -57,20 +57,22 @@ install_wkhtmltopdf() {
     return 0
   fi
 
-  if "${SUDO[@]}" dpkg -i "${tmp_deb}" >> "${LOG_FILE}" 2>&1; then
-    # Fix any missing dependencies
-    "${SUDO[@]}" "${APT_GET[@]}" install -f -y >> "${LOG_FILE}" 2>&1 || true
+  # apt installs the local .deb together with its dependencies — and, unlike
+  # `dpkg -i` + `apt-get install -f`, can be simulated first, so it never
+  # removes another package to make room (PDF support is optional).
+  chmod 644 "${tmp_deb}"
+  local removals=""
+  removals="$(apt_removals "${tmp_deb}")"
+  if [[ -n "${removals}" ]]; then
+    fail_warning "wkhtmltopdf: installing it would remove $(tr '\n' ' ' <<< "${removals}")— skipped."
+    ui_line "  PDF generation will not be available. Nothing was changed."
+  elif "${SUDO[@]}" "${APT_GET[@]}" install -y "${tmp_deb}" >> "${LOG_FILE}" 2>&1 \
+       && command -v wkhtmltopdf >/dev/null 2>&1; then
     ui_ok "wkhtmltopdf installed (PDF generation ready)"
   else
-    "${SUDO[@]}" "${APT_GET[@]}" install -f -y >> "${LOG_FILE}" 2>&1 || true
-    # Check if it actually works after dependency fix
-    if command -v wkhtmltopdf >/dev/null 2>&1; then
-      ui_ok "wkhtmltopdf installed after dependency resolution"
-    else
-      fail_warning "wkhtmltopdf installation failed."
-      ui_line "  PDF generation will not be available."
-      ui_line "  This is a feature-level limitation, not a Frappe installation failure."
-    fi
+    fail_warning "wkhtmltopdf installation failed."
+    ui_line "  PDF generation will not be available."
+    ui_line "  This is a feature-level limitation, not a Frappe installation failure."
   fi
 
   rm -f "${tmp_deb}"

@@ -4,8 +4,8 @@
 #
 # This file is the HUMAN-READABLE reference for all dependency version
 # requirements per Frappe major version. The runtime shell variables that
-# the installer actually uses are defined in lib/constants.sh, which must
-# stay in sync with this file.
+# the installer actually uses are defined in lib/constants.sh;
+# tests/test-version-matrix.sh fails if any value here differs from them.
 #
 # Last verified: 2026-08-19 against:
 #   - frappe/frappe pyproject.toml (version-15 and version-16 branches)

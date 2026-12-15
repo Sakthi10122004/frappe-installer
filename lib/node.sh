@@ -8,6 +8,11 @@
 
 nvm_load() {
   export NVM_DIR="${NVM_DIR_PATH}"
+  _installer_npmrc
+  # Frappe's own pinned Yarn comes before any other yarn on PATH.
+  if [[ -x "${YARN_DIR}/bin/yarn" && ":${PATH}:" != *":${YARN_DIR}/bin:"* ]]; then
+    export PATH="${YARN_DIR}/bin:${PATH}"
+  fi
   # shellcheck source=/dev/null
   [[ -s "${NVM_DIR}/nvm.sh" ]] && source "${NVM_DIR}/nvm.sh"
   # Sourcing nvm.sh in a non-interactive shell doesn't put any Node on PATH.
@@ -20,7 +25,7 @@ nvm_load() {
   fi
   # Fallback when `nvm use` fails (it is fragile under set -u in subshells):
   # put the newest installed vREQUIRED.x on PATH directly.
-  if ! node --version 2>/dev/null | grep -q "^v${required_node}\."; then
+  if ! node --version 2>/dev/null | grep "^v${required_node}\." >/dev/null; then
     local node_bin
     node_bin="$(find "${NVM_DIR}/versions/node" -mindepth 2 -maxdepth 2 -type d \
       -path "*/v${required_node}.*/bin" 2>/dev/null | sort -V | tail -n 1 || true)"
@@ -29,6 +34,29 @@ nvm_load() {
     fi
   fi
   return 0
+}
+
+# nvm_newest_installed MAJOR — "24.24.0": the newest installed vMAJOR.x in
+# the installer's nvm (empty if none).
+nvm_newest_installed() {
+  find "${NVM_DIR_PATH}/versions/node" -mindepth 1 -maxdepth 1 -type d -name "v$1.*" \
+    -printf '%f\n' 2>/dev/null | sed 's/^v//' | sort -V | tail -n 1 || true
+}
+
+# _installer_npmrc — the installer's npm/nvm read INSTALLER_NPMRC: the user's
+# ~/.npmrc (registry, proxy, auth stay in effect) minus `prefix` and
+# `globalconfig`, which make nvm refuse to run. ~/.npmrc itself is never
+# changed, so other projects' npm keeps behaving exactly as before.
+_installer_npmrc() {
+  mkdir -p "${INSTALLER_HOME}"
+  if [[ -f "${HOME}/.npmrc" ]]; then
+    ( umask 077; grep -vE '^[[:space:]]*(prefix|globalconfig)[[:space:]]*=' "${HOME}/.npmrc" \
+        > "${INSTALLER_NPMRC}" || true )
+  else
+    ( umask 077; : > "${INSTALLER_NPMRC}" )
+  fi
+  export NPM_CONFIG_USERCONFIG="${INSTALLER_NPMRC}"
+  unset NPM_CONFIG_PREFIX npm_config_prefix 2>/dev/null || true
 }
 
 # ---- Install NVM (pinned commit) --------------------------------------------
@@ -53,46 +81,11 @@ _install_nvm_verified() {
     return 1
   fi
   if [[ -d "${NVM_DIR_PATH}" ]]; then rmdir "${NVM_DIR_PATH}"; fi   # empty (checked by the caller)
+  mkdir -p "$(dirname "${NVM_DIR_PATH}")"
   mv "${tmp}" "${NVM_DIR_PATH}"
-
-  # Make nvm (and so node/yarn for `bench start`) available in new shells,
-  # as nvm's own installer would.
-  local rc
-  for rc in "${HOME}/.bashrc" "${HOME}/.zshrc"; do
-    [[ "${rc}" == "${HOME}/.bashrc" || -f "${rc}" ]] || continue
-    if ! grep -qs 'NVM_DIR/nvm.sh' "${rc}"; then
-      {
-        echo ''
-        echo '# nvm (added by frappe-installer)'
-        echo 'export NVM_DIR="$HOME/.nvm"'
-        echo '[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"'
-        echo '[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"'
-      } >> "${rc}"
-    fi
-  done
-}
-
-# ---- ~/.npmrc compatibility --------------------------------------------------
-# nvm refuses to work when ~/.npmrc sets `prefix` or `globalconfig` (a common
-# way to avoid `sudo npm install -g`). Explain it, and only change the file
-# with the user's consent (keeping a backup).
-
-_check_npmrc_for_nvm() {
-  local rc="${HOME}/.npmrc" pattern='^[[:space:]]*(prefix|globalconfig)[[:space:]]*='
-  [[ -f "${rc}" ]] && grep -qE "${pattern}" "${rc}" || return 0
-
-  # shellcheck disable=SC2088  # "~/.npmrc" is shown to the user, not expanded
-  ui_warn "~/.npmrc sets a global npm location, which nvm (it manages Frappe's Node.js) can't work with:"
-  grep -nE "${pattern}" "${rc}" | sed 's/^/      /'
-  if [[ "${NON_INTERACTIVE}" -eq 1 ]] || \
-     ! ui_confirm "Comment out that line? (backup: ~/.npmrc.frappe-installer.bak)" 0; then
-    fail_fatal "Comment out the prefix/globalconfig line in ~/.npmrc, then re-run ${INSTALLER_RERUN}."
-    exit 1
-  fi
-  cp -p "${rc}" "${rc}.frappe-installer.bak"
-  sed -i -E "s/(${pattern})/# disabled by frappe-installer (incompatible with nvm): \\1/" "${rc}"
-  ui_ok "Commented out in ~/.npmrc (backup: ~/.npmrc.frappe-installer.bak)"
-  ui_line "  ${C_DIM}Packages already installed in that location stay there and keep working from your PATH.${C_RESET}"
+  # Deliberately NOT added to ~/.bashrc / ~/.zshrc: this nvm is Frappe's
+  # own. Benches find their Node through ./with-node; the user's terminals
+  # (and other projects) keep whatever Node.js they had.
 }
 
 # ---- Install Node.js -------------------------------------------------------
@@ -100,7 +93,7 @@ _check_npmrc_for_nvm() {
 install_node() {
   local required_node="${FRAPPE_CONFIG[node]}"
 
-  _check_npmrc_for_nvm
+  nvm_load   # also prepares the installer's own npm config (~/.npmrc untouched)
 
   # ---- Install NVM ----------------------------------------------------------
   if [[ ! -s "${NVM_DIR_PATH}/nvm.sh" ]]; then
@@ -124,7 +117,7 @@ install_node() {
   # ---- Install required Node.js version -------------------------------------
   local have_major=""
   if nvm ls "${required_node}" >/dev/null 2>&1; then
-    have_major="$(nvm ls "${required_node}" --no-colors 2>/dev/null | grep -oE "v${required_node}\.[0-9]+\.[0-9]+" | head -n1 || true)"
+    have_major="$(nvm ls "${required_node}" --no-colors 2>/dev/null | grep -oE "v${required_node}\.[0-9]+\.[0-9]+" | sort -V | tail -n1 || true)"
   fi
 
   if [[ -n "${have_major}" ]]; then
@@ -134,13 +127,9 @@ install_node() {
       bash -c "export NVM_DIR='${NVM_DIR_PATH}'; source '${NVM_DIR_PATH}/nvm.sh'; nvm install ${required_node}"
   fi
 
-  # Set as default and activate
-  # nvm's default is machine-wide (every terminal): set it only when there is
-  # none, so installing this environment never switches another one's Node.
-  # Each bench's ./start selects its own version from .nvmrc.
-  if [[ ! -s "${NVM_DIR_PATH}/alias/default" ]]; then
-    bash -c "export NVM_DIR='${NVM_DIR_PATH}'; source '${NVM_DIR_PATH}/nvm.sh'; nvm alias default ${required_node} >/dev/null" >> "${LOG_FILE}" 2>&1
-  fi
+  # nvm's default alias is NOT set or changed: it decides which Node every
+  # terminal gets, i.e. other projects'. Each bench pins its own exact
+  # version in .nvmrc and runs it through ./with-node.
   nvm use "${required_node}" >/dev/null 2>&1 || true
 
   local node_v
@@ -151,26 +140,21 @@ install_node() {
 }
 
 # ---- Install Yarn -----------------------------------------------------------
+# Frappe's own Yarn ${YARN_VERSION} in ${YARN_DIR}: not in any Node.js's global
+# packages (where `npm i -g yarn` would put it, shared with — and replaceable
+# by — every other project on that Node). Any yarn already on the machine is
+# left exactly as it is.
 
 install_yarn() {
-  local required_yarn="${FRAPPE_CONFIG[yarn]}"
-
   nvm_load
-  nvm use "${FRAPPE_CONFIG[node]}" >/dev/null 2>&1 || true
-
-  if command -v yarn >/dev/null 2>&1; then
-    local yarn_ver
-    yarn_ver="$(yarn --version 2>/dev/null | tr -d 'v')"
-    local yarn_major
-    yarn_major="$(version_major "${yarn_ver}")"
-    if [[ "${yarn_major}" -eq "${required_yarn}" ]]; then
-      ui_skip "Yarn (${yarn_ver})"
-      return 0
-    fi
+  if [[ -x "${YARN_DIR}/bin/yarn" ]] && \
+     [[ "$("${YARN_DIR}/bin/yarn" --version 2>/dev/null || true)" == "${YARN_VERSION}" ]]; then
+    ui_skip "Yarn ${YARN_VERSION} (Frappe's own)"
+    return 0
   fi
-
-  run_step "Installing Yarn" "npm install -g yarn" \
-    npm install -g yarn
-
-  ui_ok "Yarn active: $(yarn --version 2>/dev/null || echo unknown)"
+  mkdir -p "${YARN_DIR}"
+  run_step "Installing Yarn ${YARN_VERSION} for Frappe (private; your global yarn untouched)" "install yarn" \
+    npm install --global --prefix "${YARN_DIR}" --no-fund --no-audit "yarn@${YARN_VERSION}"
+  nvm_load   # puts it on PATH for the rest of the install
+  ui_ok "Yarn active: $(yarn --version 2>/dev/null || echo unknown) (${YARN_DIR/#${HOME}/\~})"
 }
