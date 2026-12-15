@@ -41,6 +41,14 @@ assert_eq "option-looking value"     "ERR" "$(parsed --upload-pack=evil)"
 assert_eq "shell characters"         "ERR" "$(parsed 'https://github.com/a/b;rm')"
 assert_eq "a plain word"             "ERR" "$(parsed erpnext)"
 assert_eq "empty"                    "ERR" "$(parsed '')"
+assert_eq "token inside the link refused (saved in plain text otherwise)" "ERR" "$(parsed https://ghp_abc@github.com/a/b)"
+assert_eq "user:password inside the link refused" "ERR" "$(parsed https://me:pw@gitlab.com/a/b)"
+assert_eq "ssh host can't be an option" "ERR" "$(parsed 'git@-oProxyCommand=x:a/b')"
+assert_eq "ssh:// host can't be an option" "ERR" "$(parsed 'ssh://-oProxyCommand=x/a/b')"
+assert_eq "ssh:// with port"         "ssh://git@host.example:2222/a/b.git||b" "$(parsed ssh://git@host.example:2222/a/b.git)"
+assert_eq "https with port"          "https://git.example:8443/team/app||app" "$(parsed https://git.example:8443/team/app)"
+assert_eq "ext:: transport refused"  "ERR" "$(parsed 'ext::sh')"
+assert_eq "git:// refused"           "ERR" "$(parsed git://github.com/a/b)"
 TMP="$(mktemp -d)"; trap 'rm -rf "${TMP}"' EXIT
 mkdir -p "${TMP}/local_app/.git"
 assert_eq "a local repository"       "${TMP}/local_app||local_app" "$(parsed "${TMP}/local_app")"
@@ -88,6 +96,8 @@ assert_eq "owner/repo of the catalog" "https://github.com/frappe/erpnext|version
 assert_eq "dash/underscore and case" "https://github.com/resilient-tech/india-compliance|version-{V}|india_compliance" "$(apps_spec_source resilient-tech/India-Compliance 15)"
 assert_eq "unknown owner/repo"     "https://github.com/acme/tool|version-{V} @default|tool" "$(apps_spec_source acme/tool 15)"
 assert_eq "unknown bare name → frappe/<name>" "https://github.com/frappe/zzz|version-{V} @default|zzz" "$(apps_spec_source zzz 15)"
+apps_spec_source '../../$(x)' 15 >/dev/null; assert_eq "odd requirement name refused" "1" "$?"
+assert_eq "a requirement can't point at a local folder" "https://github.com/frappe/local_app|version-{V} @default|local_app" "$(apps_spec_source "${TMP}/local_app" 15)"
 
 echo "== requirements from hooks.py =="
 B="${TMP}/bench"
@@ -113,7 +123,9 @@ assert_eq "not there"                 "1" "$?"
 
 echo "== install order: requirements first, nothing fetched twice =="
 # A fake bench: get-app creates apps/<name> with the hooks we describe.
-mkdir -p "${TMP}/fb/apps" "${TMP}/fb/sites"
+mkdir -p "${TMP}/fb/apps" "${TMP}/fb/sites" "${TMP}/fb/env/bin"
+printf '#!/bin/sh\nexit 0\n' > "${TMP}/fb/env/bin/python"; chmod +x "${TMP}/fb/env/bin/python"
+echo frappe > "${TMP}/fb/sites/apps.txt"
 BENCH_DIR="${TMP}/fb"; SELECTED_FRAPPE_VERSION=15
 GETS=()
 run_step() { shift 2; "$@"; }
@@ -122,6 +134,7 @@ _apps_bench() {
     local url="$4" name; name="$(basename "${url%.git}" | tr '-' '_')"
     GETS+=("${name}@$3")
     mkdir -p "apps/${name}/${name}"
+    echo "${name}" >> sites/apps.txt
     case "${name}" in
       helpdesk) echo 'required_apps = ["telephony"]' > "apps/${name}/${name}/hooks.py" ;;
       hrms)     echo 'required_apps = ["frappe/erpnext"]' > "apps/${name}/${name}/hooks.py" ;;
@@ -150,8 +163,36 @@ pick() { echo "$1" | bash -c 'source lib/constants.sh; source lib/ui.sh; UI_COLO
 assert_eq "commas/spaces; out-of-range, repeats and junk ignored" "3 1" "$(pick "3, 1 9 1 x")"
 assert_eq "blank = none" "" "$(pick "")"
 
+echo "== a retry after a failed download starts clean =="
+(
+  cd "${BENCH_DIR}"
+  mkdir -p apps/half_cloned apps/kept_in_use
+  echo kept_in_use >> sites/apps.txt
+  _apps_bench() { echo "get-app $*"; }
+  _apps_get_app https://github.com/acme/half_cloned main frappe erpnext hrms helpdesk telephony >/dev/null
+  echo "half=$([[ -d apps/half_cloned ]] && echo kept || echo removed) inuse=$([[ -d apps/kept_in_use ]] && echo kept || echo removed)"
+) > "${TMP}/out2"
+assert_eq "leftover folder removed, an app the bench uses kept" "half=removed inuse=kept" "$(cat "${TMP}/out2")"
+
+echo "== an app downloaded half-way is finished, not skipped =="
+(
+  cd "${BENCH_DIR}"
+  mkdir -p apps/halfway/halfway
+  CALLS=()
+  _apps_bench() { CALLS+=("$*"); }
+  run_step() { shift 2; "$@"; }
+  APPS_ORDER=(); APPS_FETCHED=()
+  _apps_fetch https://github.com/acme/halfway main halfway 0
+  echo "calls=${CALLS[*]}"
+  echo "listed=$(grep -cx halfway sites/apps.txt)"
+) > "${TMP}/out3"
+assert_eq "packages installed and assets built" "calls=setup requirements halfway build --app halfway" "$(grep ^calls= "${TMP}/out3")"
+assert_eq "added to sites/apps.txt" "listed=1" "$(grep ^listed= "${TMP}/out3")"
+
 echo "== the bench is always run through ./with-node, without a terminal =="
-assert_eq "_apps_bench uses ./with-node" "1" "$(grep -c 'GIT_TERMINAL_PROMPT=0 ./with-node bench "\$@" </dev/null' lib/apps.sh)"
+assert_eq "git limited to https, ssh and local repos" "1" "$(grep -c '^APPS_GIT_PROTOCOLS="https:ssh:file"$' lib/apps.sh)"
+assert_eq "bench gets the same git limits" "1" "$(grep -c 'GIT_ALLOW_PROTOCOL="${APPS_GIT_PROTOCOLS}"$' lib/apps.sh)"
+assert_eq "_apps_bench uses ./with-node, stdin closed" "1" "$(grep -c 'env "${env_vars\[@\]}" ./with-node bench "\$@" </dev/null' lib/apps.sh)"
 
 echo ""
 echo "============================================================"

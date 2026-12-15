@@ -12,7 +12,16 @@
   - or a custom app from any Git link, with the branch you choose (a `…/tree/BRANCH` link fills it in)
 
   Required apps are added first, and apps the bench already has aren't downloaded again. It uses
-  the bench's own Node.js through `./with-node`, and restarts production benches. For scripts:
+  the bench's own Node.js through `./with-node`, and restarts production benches. Safeguards:
+  - the site is backed up before installing. A failure says what was installed and how to restore
+  - links with tokens are refused
+  - git is limited to https, ssh and local repositories, and ssh hosts are checked
+  - requirement names from hooks.py are checked
+  - a download retried after a network error starts clean, and a half-set-up app is finished
+  - one run per bench at a time, and 2 GB free disk space is checked
+  - custom apps get a "trusted code only" warning
+
+  For scripts:
   `--add-app NAME|LINK` (repeatable) with `--branch`, and `--list-apps`. Unit tests are in
   `tests/test-apps.sh`, and a CI job installs HR (which pulls in ERPNext) plus CRM from a Git link.
 - **Fix an existing Frappe install:** `--repair` (or `--action repair`), and a **Fix problems**

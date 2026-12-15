@@ -276,12 +276,19 @@ Frappe. You pick the bench (when there are several), then the site, then the app
 - **Custom app:** paste a Git link and choose the branch. GitHub, GitLab or any Git server works,
   and so does a local repository. A browser link to a branch (`…/tree/develop`) fills in the
   branch for you. For a private repository, use its SSH link (`git@github.com:owner/app.git`)
-  with an SSH key added to your account. The installer never stops to ask for a password.
+  with an SSH key added to your account, or a git credential helper (`gh auth setup-git`). Links
+  with a token or password inside are refused, because they would be saved in plain text. The
+  installer never stops to ask for a password. A custom app runs its own code on your machine and
+  in your site, so install only apps you trust.
 
 Apps an app needs (its `required_apps`, e.g. HR needs ERPNext) are added first, automatically.
-An app the bench already has isn't downloaded again. Everything runs through the bench's
-`./with-node`, so the bench's own Node.js and Yarn are used. A production bench is restarted
-at the end. On a local bench, restart `./start`.
+An app the bench already has isn't downloaded again. One that an earlier run left half set up is
+finished instead of skipped. **The site is backed up before any app is installed.** If an
+install fails, you're told what was already installed and the exact `bench restore` command to
+undo it. Everything runs through the bench's `./with-node`, so the bench's own Node.js and Yarn
+are used. Git is limited to https, ssh and local repositories. The installer also checks for
+2 GB of free disk space, and refuses a second app installation into the same bench while one is
+running. A production bench is restarted at the end. On a local bench, restart `./start`.
 
 In scripts:
 

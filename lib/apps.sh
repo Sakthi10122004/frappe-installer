@@ -113,13 +113,25 @@ apps_parse_source() {
       elif [[ "${s}" =~ ^https://[^/]+/[^/]+/[^/]+/tree/.+ ]]; then
         APP_SRC_BRANCH="${s#*/tree/}"; s="${s%%/tree/*}"
       fi
+      # A token or password inside the link would be saved in plain text in
+      # the app's .git/config and shown in the process list.
+      if [[ "${s}" =~ ^https://[^/]*@ ]]; then
+        APP_SRC_ERROR="Links with a password or token inside aren't accepted (they would be saved in plain text). For a private repository use its SSH link (git@github.com:owner/app.git), or set up a git credential helper (e.g. 'gh auth setup-git') and paste the link without the token."
+        return 1
+      fi
       # host/owner/repo at least (GitLab subgroups add more parts).
-      if [[ ! "${s}" =~ ^https://[^/@]+(@[^/]+)?/[^/]+/[^/]+ ]]; then
+      if [[ ! "${s}" =~ ^https://[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?/[^/]+/[^/]+ ]]; then
         APP_SRC_ERROR="The link needs the owner and repository, e.g. https://github.com/owner/app"; return 1
       fi
       APP_SRC_URL="${s}"
       ;;
     git@*:*/*|ssh://*)
+      # The host must be a host name: one starting with "-" would reach ssh
+      # as an option (e.g. -oProxyCommand=…).
+      local host="${s#ssh://}"; host="${host#*@}"; host="${host%%[:/]*}"
+      if [[ ! "${host}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
+        APP_SRC_ERROR="That SSH link has an invalid host name."; return 1
+      fi
       APP_SRC_URL="${s%/}" ;;
     /*)
       if [[ ! -d "${s}/.git" ]]; then
@@ -169,8 +181,11 @@ apps_mask_url() {
 
 # _apps_git ARGS… — git that never stops to ask for a password or a host key
 # confirmation (a private repo fails with a clear message instead of hanging).
+# GIT_ALLOW_PROTOCOL: only https, ssh and local repositories — never git://
+# (unencrypted) or ext:: (runs commands), also for submodules.
+APPS_GIT_PROTOCOLS="https:ssh:file"
 _apps_git() {
-  GIT_TERMINAL_PROMPT=0 \
+  GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL="${APPS_GIT_PROTOCOLS}" \
   GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new}" \
     timeout 60 git "$@"
 }
@@ -214,9 +229,13 @@ apps_spec_source() {
   local spec="$1" name repo
   name="${spec##*/}"; name="${name%.git}"
   name="$(echo "${name}" | tr '[:upper:]-' '[:lower:]_')"
+  # It comes from a downloaded app's hooks.py: only plain app names.
+  if [[ ! "${name}" =~ ^[a-z][a-z0-9_]*$ ]]; then
+    return 1
+  fi
   if repo="$(apps_catalog_field "${name}" repo)"; then
     echo "https://github.com/${repo}|$(apps_catalog_field "${name}" branches)|${name}"
-  elif apps_parse_source "${spec}"; then
+  elif [[ "${spec}" != /* ]] && apps_parse_source "${spec}"; then
     echo "${APP_SRC_URL}|${APP_SRC_BRANCH:-${APPS_DEFAULT_BRANCHES}}|${APP_SRC_NAME}"
   else
     # A bare name outside the catalog: bench's own convention, frappe/<name>.
@@ -272,10 +291,12 @@ apps_on_site() {
 # _apps_bench ARGS… — bench with this bench's Node.js/Yarn; never prompts
 # (a question bench would ask fails the step instead of hanging the spinner).
 _apps_bench() {
+  local -a env_vars=(GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL="${APPS_GIT_PROTOCOLS}"
+    GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new}")
   if [[ -x ./with-node ]]; then
-    GIT_TERMINAL_PROMPT=0 ./with-node bench "$@" </dev/null
+    env "${env_vars[@]}" ./with-node bench "$@" </dev/null
   else
-    GIT_TERMINAL_PROMPT=0 bench "$@" </dev/null
+    env "${env_vars[@]}" bench "$@" </dev/null
   fi
 }
 
@@ -296,19 +317,19 @@ _apps_fetch() {
   fi
 
   if name="$(apps_bench_app_for_url "${BENCH_DIR}" "${url}")"; then
-    ui_skip "${name} is already in this bench"
+    _apps_ensure_ready "${name}" || return 1
   elif [[ -n "${guess}" && -d "${BENCH_DIR}/apps/${guess}" ]]; then
     name="${guess}"
     local origin
     origin="$(git -C "apps/${name}" remote 2>/dev/null | head -n1 || true)"
     origin="$(git -C "apps/${name}" remote get-url "${origin:-origin}" 2>/dev/null || true)"
-    ui_skip "${name} is already in this bench${origin:+ (from $(apps_mask_url "${origin}"))}"
+    _apps_ensure_ready "${name}" "${origin}" || return 1
   else
     local -a before=() after=()
     local d
     for d in apps/*/; do before+=("$(basename "${d}")"); done
     if ! run_step "Downloading ${guess:-the app} ($(apps_mask_url "${url}"), branch ${branch})" "bench get-app" \
-        _apps_bench get-app --branch "${branch}" "${url}"; then
+        _apps_get_app "${url}" "${branch}" "${before[@]}"; then
       fail_fatal "Could not download ${guess:-the app} from $(apps_mask_url "${url}") (branch ${branch})."
       ui_line "  ${C_DIM}Common causes: the branch doesn't support Frappe ${SELECTED_FRAPPE_VERSION},"
       ui_line "  a private repository (use its SSH link and a key added to your Git host), or no network.${C_RESET}"
@@ -334,7 +355,10 @@ _apps_fetch() {
   local req src r_url r_branches r_name r_branch list
   while IFS= read -r req; do
     [[ -n "${req}" ]] || continue
-    src="$(apps_spec_source "${req}" "${SELECTED_FRAPPE_VERSION}")"
+    if ! src="$(apps_spec_source "${req}" "${SELECTED_FRAPPE_VERSION}")"; then
+      fail_fatal "${name} lists a required app the installer can't use: '${req}'."
+      return 1
+    fi
     IFS='|' read -r r_url r_branches r_name <<< "${src}"
     _apps_in "${r_name}" "${APPS_ORDER[@]}" && continue
     if [[ -d "${BENCH_DIR}/apps/${r_name}" ]]; then
@@ -358,6 +382,77 @@ _apps_fetch() {
   _apps_in "${name}" "${APPS_ORDER[@]}" || APPS_ORDER+=("${name}")
 }
 
+# _apps_get_app URL BRANCH EXISTING_APP… — bench get-app, after removing a
+# folder a failed earlier attempt of this same step left behind (a retry
+# after a network error would otherwise stop at "app already exists").
+# Only folders that weren't there before this download and that the bench
+# doesn't use (not in sites/apps.txt) are removed.
+_apps_get_app() {
+  local url="$1" branch="$2" d
+  shift 2
+  for d in apps/*/; do
+    d="$(basename "${d}")"
+    _apps_in "${d}" "$@" && continue
+    grep -xF -- "${d}" sites/apps.txt >/dev/null 2>&1 && continue
+    echo "Removing ${d}, left by the failed attempt before"
+    rm -rf -- "apps/${d}"
+  done
+  _apps_bench get-app --branch "${branch}" "${url}"
+}
+
+# _apps_bench_has APP — APP is fully set up in the bench: listed in
+# sites/apps.txt and importable from the bench's Python environment.
+_apps_bench_has() {
+  [[ "$1" =~ ^[a-z][a-z0-9_]*$ ]] || return 1
+  grep -xF -- "$1" sites/apps.txt >/dev/null 2>&1 \
+    && env/bin/python -c "import $1" >/dev/null 2>&1
+}
+
+# _apps_ensure_ready APP [ORIGIN] — an app folder that's already there: use
+# it, finishing its setup first when an earlier download stopped half-way
+# (cloned, but its Python/JS packages never installed).
+_apps_ensure_ready() {
+  local app="$1" origin="${2:-}"
+  if _apps_bench_has "${app}"; then
+    ui_skip "${app} is already in this bench${origin:+ (from $(apps_mask_url "${origin}"))}"
+    return 0
+  fi
+  ui_info "${app} was downloaded before but never finished setting up — finishing it"
+  if ! run_step "Installing ${app}'s packages" "bench setup requirements ${app}" \
+      _apps_bench setup requirements "${app}"; then
+    fail_fatal "Could not install ${app}'s packages."
+    return 1
+  fi
+  grep -xF -- "${app}" sites/apps.txt >/dev/null 2>&1 || printf '%s\n' "${app}" >> sites/apps.txt
+  run_step "Building ${app}'s assets" "bench build --app ${app}" _apps_bench build --app "${app}" || true
+  APPS_FETCHED+=("${app}")
+}
+
+# _apps_lock — one app installation per bench at a time.
+_apps_lock() {
+  local dir="${INSTALLER_HOME}/locks" file
+  mkdir -p "${dir}"
+  file="${dir}/apps-$(echo -n "${BENCH_DIR}" | md5sum | cut -c1-12).lock"
+  exec {APPS_LOCK_FD}> "${file}"
+  if ! flock -n "${APPS_LOCK_FD}"; then
+    fail_fatal "Another installer run is already installing apps into $(ui_short_path "${BENCH_DIR}")."
+    ui_line "  Wait for it to finish, then run this again."
+    exit 1
+  fi
+}
+
+# _apps_disk_ok — room for the downloads (ERPNext with its packages and
+# built assets takes about 1.5 GB).
+_apps_disk_ok() {
+  local avail
+  avail="$(df -BM --output=avail "${BENCH_DIR}" 2>/dev/null | tail -n1 | tr -d ' M' || echo 0)"
+  if [[ "${avail:-0}" =~ ^[0-9]+$ && "${avail}" -lt 2048 ]]; then
+    fail_fatal "Only ${avail} MB free where the bench is — apps need at least 2 GB."
+    ui_line "  Free some space on $(df --output=target "${BENCH_DIR}" 2>/dev/null | tail -n1), then run this again."
+    exit 1
+  fi
+}
+
 # _apps_site_ready SITE — the site's database answers and the site is
 # complete; starts this environment's private MariaDB when it's stopped.
 _apps_site_ready() {
@@ -366,7 +461,7 @@ _apps_site_ready() {
     local entry id slot w s rc rq dbp mode
     entry="$(registry_env_get "${BENCH_DIR}")"
     IFS=$'\x1f' read -r id slot w s rc rq dbp mode <<< "${entry}"
-    if [[ "${mode}" == "instance" && -n "${id}" ]]; then
+    if [[ "${mode}" == "instance" && "${id}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
       check_sudo
       ui_info "Starting this environment's database (frappe-db@${id})"
       "${SUDO[@]}" systemctl start "frappe-db@${id}" >> "${LOG_FILE}" 2>&1 || true
@@ -416,18 +511,36 @@ apps_install() {
     _apps_fetch "${url}" "${branch}" "${guess}" 0 || return 1
   done
 
-  local -a on_site=() added=()
+  local -a on_site=() added=() todo=()
   mapfile -t on_site < <(apps_on_site "${site}")
   local app
   for app in "${APPS_ORDER[@]}"; do
     if _apps_in "${app}" "${on_site[@]}"; then
       ui_skip "${app} is installed on ${site}"
-      continue
+    else
+      todo+=("${app}")
     fi
+  done
+
+  # A backup of the site first: installing an app changes its database.
+  APPS_BACKUP=""
+  if [[ "${#todo[@]}" -gt 0 ]]; then
+    if run_step "Backing up ${site} first" "bench backup" _apps_bench --site "${site}" backup; then
+      APPS_BACKUP="$(ls -t "sites/${site}/private/backups/"*-database.sql.gz 2>/dev/null | head -n1 || true)"
+    else
+      ui_warn "The backup failed — continuing without one (see the log)."
+    fi
+  fi
+
+  for app in "${todo[@]}"; do
     if ! run_step "Installing ${app} on ${site}" "bench install-app" \
         _apps_bench --site "${site}" install-app "${app}"; then
       fail_fatal "${app} was downloaded but could not be installed on ${site}."
-      ui_line "  ${C_DIM}The site is unchanged apart from what bench reports in the log.${C_RESET}"
+      [[ "${#added[@]}" -gt 0 ]] && ui_line "  Installed before the error: ${added[*]}"
+      if [[ -n "${APPS_BACKUP}" ]]; then
+        ui_line "  Backup taken before installing: ${BENCH_DIR}/${APPS_BACKUP}"
+        ui_line "  ${C_DIM}To undo everything: cd $(ui_short_path "${BENCH_DIR}") && bench --site ${site} restore ${APPS_BACKUP}${C_RESET}"
+      fi
       return 1
     fi
     added+=("${app}")
@@ -559,9 +672,14 @@ apps_manager() {
   BENCH_SUBDIR="$(basename "${BENCH_DIR}")"
   export PATH="${HOME}/.local/bin:${PATH}"
   apps_pick_site
+  _apps_lock
+  cd "${BENCH_DIR}"
+  _apps_site_ready "${SITE_NAME}" || exit 1
 
   local -a on_site=()
-  read -r -a on_site <<< "$(cd "${BENCH_DIR}" && apps_on_site "${SITE_NAME}" | tr '\n' ' ')"
+  spinner_start "Reading the apps on ${SITE_NAME}"
+  read -r -a on_site <<< "$(apps_on_site "${SITE_NAME}" | tr '\n' ' ')"
+  spinner_stop ok "Apps on ${SITE_NAME}: ${on_site[*]:-none found}"
 
   local -a items=()
   if [[ "${#APPS_REQUESTED[@]}" -gt 0 ]]; then
@@ -582,7 +700,17 @@ apps_manager() {
     IFS='|' read -r u b g <<< "${it}"
     ui_line "    ${C_CYAN}•${C_RESET} ${g:-app}  ${C_DIM}$(apps_mask_url "${u}") · ${b}${C_RESET}"
   done
-  ui_line "  ${C_DIM}Apps they require are added too. Your existing apps and data stay as they are.${C_RESET}"
+  ui_line "  ${C_DIM}Apps they require are added too. The site is backed up first; your existing apps and data stay.${C_RESET}"
+  ui_line "  ${C_DIM}Each app takes a few minutes (ERPNext about 5) — downloads, packages and a build.${C_RESET}"
+  local custom=0
+  for it in "${items[@]}"; do
+    IFS='|' read -r u b g <<< "${it}"
+    apps_catalog_field "${g}" repo >/dev/null && [[ "${u}" == "https://github.com/$(apps_catalog_field "${g}" repo)" ]] || custom=1
+  done
+  if [[ "${custom}" -eq 1 ]]; then
+    ui_warn "A custom app runs its own code on this machine and inside your site. Install only apps you trust."
+  fi
+  _apps_disk_ok
   if ! ui_confirm "Install now?" 0; then
     user_cancel "You chose not to install the apps."
   fi
