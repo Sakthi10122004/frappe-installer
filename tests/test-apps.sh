@@ -80,7 +80,7 @@ while IFS='|' read -r name repo title desc branches needs kind; do
 done <<< "${APPS_CATALOG}"
 assert_eq "every entry complete; every 'needs' is in the catalog" "" "${bad}"
 assert_eq "ERPNext is offered" "frappe/erpnext" "$(apps_catalog_field erpnext repo)"
-assert_eq "dependency-only apps are not offered" "" "$(apps_catalog_names | grep -x telephony)"
+assert_eq "dependency-only apps are not offered" "" "$(apps_catalog_names offered | grep -x telephony || true)"
 
 echo "== where a requirement comes from =="
 assert_eq "catalog name"           "https://github.com/frappe/erpnext|version-{V}|erpnext" "$(apps_spec_source erpnext 15)"

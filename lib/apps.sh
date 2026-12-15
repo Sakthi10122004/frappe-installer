@@ -72,12 +72,13 @@ apps_catalog_field() {
   return 1
 }
 
-# apps_catalog_names [all] — catalog app names (offered apps only, unless "all").
+# apps_catalog_names offered|all — catalog app names: the ones offered in the
+# menu, or all of them (including apps only installed as a requirement).
 apps_catalog_names() {
-  local name repo title desc branches needs kind
+  local which="$1" name repo title desc branches needs kind
   while IFS='|' read -r name repo title desc branches needs kind; do
     [[ -n "${name}" ]] || continue
-    [[ "${kind}" == "app" || "${1:-}" == "all" ]] && echo "${name}"
+    if [[ "${kind}" == "app" || "${which}" == "all" ]]; then echo "${name}"; fi
   done <<< "${APPS_CATALOG}"
 }
 
@@ -481,7 +482,7 @@ apps_pick_site() {
 _apps_catalog_offer() {
   local tmp name
   tmp="$(mktemp -d)"
-  for name in $(apps_catalog_names); do
+  for name in $(apps_catalog_names offered); do
     (
       list="$(apps_remote_branches "https://github.com/$(apps_catalog_field "${name}" repo)")" || exit 0
       # shellcheck disable=SC2046
@@ -490,7 +491,7 @@ _apps_catalog_offer() {
     ) &
   done
   wait
-  for name in $(apps_catalog_names); do
+  for name in $(apps_catalog_names offered); do
     [[ -f "${tmp}/${name}" ]] && cat "${tmp}/${name}"
   done
   rm -rf "${tmp}"
