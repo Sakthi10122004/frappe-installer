@@ -70,7 +70,7 @@ heal_step() {
       fi
     fi
 
-  elif _seen "could not resolve|temporary failure in name resolution|timed? ?out|connection (reset|refused|closed)|network is unreachable|econnreset|etimedout|eai_again|socket hang up|remote end hung up|early eof|rpc failed|ssl_error|ssl connect error|tls handshake timeout|unexpected eof while reading|http (502|503|504)|status code (502|503|504)|failed to fetch|readtimeouterror|connectionerror|could not connect"; then
+  elif _seen "could not resolve|temporary failure in name resolution|timed? ?out|connection (reset|refused|closed)|network is unreachable|econnreset|etimedout|eai_again|socket hang up|remote end hung up|early eof|rpc failed|ssl_error|ssl connect error|tls handshake timeout|unexpected eof while reading|http (502|503|504)|status code (502|503|504)|failed to fetch|readtimeouterror|connectionerror|could not connect|binary download failed|download from https?://[^ ]+ failed"; then
     fix="network glitch — waited and retrying"
     _heal_wait $(( 10 * attempt ))
 

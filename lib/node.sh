@@ -130,8 +130,12 @@ install_node() {
     # which would change the Node.js of every terminal. Undo exactly that.
     local had_default=0
     [[ -e "${NVM_DIR_PATH}/alias/default" ]] && had_default=1
+    # -b: the official prebuilt binary only (checksum-verified by nvm).
+    # Without it, one failed download makes nvm silently compile Node.js
+    # from source — an hour or more, needing a full toolchain. A failed
+    # download now fails the step, and self-healing retries it.
     run_step "Installing Node.js ${required_node}" "nvm install node" \
-      _nvm install "${required_node}"
+      _nvm install -b "${required_node}"
     if [[ "${had_default}" -eq 0 ]]; then rm -f "${NVM_DIR_PATH}/alias/default"; fi
   fi
 

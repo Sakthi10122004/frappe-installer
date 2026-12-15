@@ -44,7 +44,7 @@
   names like `Asia/Calcutta` work even when the system has no `tzdata-legacy`.
 
 ### Fixed
-
+- Node.js is installed from the prebuilt download only (`nvm install -b`). Before, one failed download made nvm silently compile Node from source for many minutes. A failed download is now retried as a network glitch.
 - **Frappe 15 installs failed: it now needs Python 3.11.** Frappe 15.130 raised
   `requires-python` from `>=3.10` to `>=3.11`, and `bench init` failed on the old 3.10 pin.
   Frappe 15 now gets Python 3.11. *Update* moves an existing bench's environment to 3.11 first

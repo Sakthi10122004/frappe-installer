@@ -45,6 +45,11 @@ assert_eq "network glitch: retried and succeeded" "0 2" "$? $(attempts)"
 assert_eq "the fix is recorded" "1" "${#HEALED_STEPS[@]}"
 
 reset
+run_step "Installing Node.js" "nvm install node" flaky 1 $'download from https://nodejs.org/dist/v18.20.8/node-v18.20.8-linux-x64.tar.xz failed\nBinary download failed. Download from source aborted.' >/dev/null
+assert_eq "failed Node.js download (nvm -b): retried, not compiled from source" "0 2" "$? $(attempts)"
+assert_eq "nvm installs binaries only (never a source build)" "1" "$(grep -c '_nvm install -b' lib/node.sh || true)"
+
+reset
 run_step "Installing packages" "apt-get install x" flaky 1 "E: Unable to locate package libfoo-dev" >/dev/null
 assert_eq "stale package lists: refreshed and retried" "0 2" "$? $(attempts)"
 
