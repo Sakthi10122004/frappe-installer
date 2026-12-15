@@ -80,7 +80,6 @@ init_bench() {
   fi
 
   nvm_load
-  nvm use "${required_node}" >/dev/null 2>&1 || true
   export PATH="${HOME}/.local/bin:${PATH}"
 
   cd "${INSTALL_PATH}"

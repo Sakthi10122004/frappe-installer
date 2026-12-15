@@ -69,7 +69,6 @@ verify_all() {
   cd "${BENCH_DIR}"
   export PATH="${HOME}/.local/bin:${PATH}"
   nvm_load
-  nvm use "${FRAPPE_CONFIG[node]}" >/dev/null 2>&1 || true
 
   local required_python="${FRAPPE_CONFIG[python]}"
   local required_node="${FRAPPE_CONFIG[node]}"

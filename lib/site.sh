@@ -223,7 +223,6 @@ create_site() {
   cd "${BENCH_DIR}"
   export PATH="${HOME}/.local/bin:${PATH}"
   nvm_load
-  nvm use "${FRAPPE_CONFIG[node]}" >/dev/null 2>&1 || true
 
   # Check for duplicate site
   if [[ -d "sites/${SITE_NAME}" ]]; then
@@ -369,7 +368,6 @@ run_migrations() {
   cd "${BENCH_DIR}"
   export PATH="${HOME}/.local/bin:${PATH}"
   nvm_load
-  nvm use "${FRAPPE_CONFIG[node]}" >/dev/null 2>&1 || true
 
   # `bench new-site` already installs every DocType and marks all patches as
   # applied; migrating again straight after only repeats that work (minutes).
@@ -405,7 +403,6 @@ build_assets() {
   cd "${BENCH_DIR}"
   export PATH="${HOME}/.local/bin:${PATH}"
   nvm_load
-  nvm use "${FRAPPE_CONFIG[node]}" >/dev/null 2>&1 || true
 
   if assets_complete; then
     ui_skip "Frontend assets built"

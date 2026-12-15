@@ -13,27 +13,38 @@ nvm_load() {
   if [[ -x "${YARN_DIR}/bin/yarn" && ":${PATH}:" != *":${YARN_DIR}/bin:"* ]]; then
     export PATH="${YARN_DIR}/bin:${PATH}"
   fi
-  # shellcheck source=/dev/null
-  [[ -s "${NVM_DIR}/nvm.sh" ]] && source "${NVM_DIR}/nvm.sh"
-  # Sourcing nvm.sh in a non-interactive shell doesn't put any Node on PATH.
-  # Activate the version the selected Frappe needs — not simply the newest
-  # one, which would run a Frappe 15 bench on Node 24 when both exist.
+  # Put the Node.js the selected Frappe needs first on PATH — directly, the
+  # way ./with-node does, without sourcing nvm.sh into the installer: nvm's
+  # own checks read ~/.npmrc (another project may set a prefix there) and
+  # would refuse to run. The bench's exact pin wins when there is one.
   local required_node="${FRAPPE_CONFIG[node]:-}"
   [[ -n "${required_node}" ]] || return 0
-  if command -v nvm >/dev/null 2>&1; then
-    nvm use --silent "${required_node}" >/dev/null 2>&1 || true
+  local want="" node_bin=""
+  want="$(cat "${BENCH_DIR:-/nonexistent}/.nvmrc" 2>/dev/null || true)"
+  if [[ "${want}" == "${required_node}".*.* && -x "${NVM_DIR_PATH}/versions/node/v${want}/bin/node" ]]; then
+    node_bin="${NVM_DIR_PATH}/versions/node/v${want}/bin"
+  else
+    want="$(nvm_newest_installed "${required_node}")"
+    [[ -n "${want}" ]] && node_bin="${NVM_DIR_PATH}/versions/node/v${want}/bin"
   fi
-  # Fallback when `nvm use` fails (it is fragile under set -u in subshells):
-  # put the newest installed vREQUIRED.x on PATH directly.
-  if ! node --version 2>/dev/null | grep "^v${required_node}\." >/dev/null; then
-    local node_bin
-    node_bin="$(find "${NVM_DIR}/versions/node" -mindepth 2 -maxdepth 2 -type d \
-      -path "*/v${required_node}.*/bin" 2>/dev/null | sort -V | tail -n 1 || true)"
-    if [[ -n "${node_bin}" ]]; then
-      export PATH="${node_bin}:${PATH}"
-    fi
+  if [[ -n "${node_bin}" && "${PATH%%:*}" != "${node_bin}" ]]; then
+    export PATH="${node_bin}:${PATH}"
   fi
   return 0
+}
+
+# _nvm ARGS... — run nvm (only needed to download Node.js) in its own shell.
+# nvm refuses to run when ~/.npmrc has `prefix`/`globalconfig` — a setting
+# that belongs to the user's other projects and must stay. So nvm gets a
+# private HOME whose .npmrc is the user's minus those two lines; its NVM_DIR
+# is explicit, so nothing else changes.
+_nvm() {
+  local home="${INSTALLER_HOME}/nvm-home"
+  mkdir -p "${home}"
+  _installer_npmrc
+  cp "${INSTALLER_NPMRC}" "${home}/.npmrc"
+  env -u NPM_CONFIG_PREFIX -u npm_config_prefix HOME="${home}" NVM_DIR="${NVM_DIR_PATH}" \
+    bash -c '. "$NVM_DIR/nvm.sh" && nvm "$@"' _ "$@"
 }
 
 # nvm_newest_installed MAJOR — "24.24.0": the newest installed vMAJOR.x in
@@ -108,29 +119,30 @@ install_node() {
     ui_skip "NVM"
   fi
 
-  nvm_load
-  command -v nvm >/dev/null 2>&1 || {
-    fail_fatal "NVM installed but the 'nvm' function is not available."
-    return 1
-  }
-
-  # ---- Install required Node.js version -------------------------------------
+  # ---- Install required Node.js version (only adds one; nothing else changes) --
   local have_major=""
-  if nvm ls "${required_node}" >/dev/null 2>&1; then
-    have_major="$(nvm ls "${required_node}" --no-colors 2>/dev/null | grep -oE "v${required_node}\.[0-9]+\.[0-9]+" | sort -V | tail -n1 || true)"
-  fi
+  have_major="$(nvm_newest_installed "${required_node}")"
 
   if [[ -n "${have_major}" ]]; then
-    ui_skip "Node.js ${have_major}"
+    ui_skip "Node.js v${have_major}"
   else
+    # `nvm install` makes the version nvm's default when there is none —
+    # which would change the Node.js of every terminal. Undo exactly that.
+    local had_default=0
+    [[ -e "${NVM_DIR_PATH}/alias/default" ]] && had_default=1
     run_step "Installing Node.js ${required_node}" "nvm install node" \
-      bash -c "export NVM_DIR='${NVM_DIR_PATH}'; source '${NVM_DIR_PATH}/nvm.sh'; nvm install ${required_node}"
+      _nvm install "${required_node}"
+    if [[ "${had_default}" -eq 0 ]]; then rm -f "${NVM_DIR_PATH}/alias/default"; fi
   fi
 
   # nvm's default alias is NOT set or changed: it decides which Node every
   # terminal gets, i.e. other projects'. Each bench pins its own exact
   # version in .nvmrc and runs it through ./with-node.
-  nvm use "${required_node}" >/dev/null 2>&1 || true
+  nvm_load
+  if ! node --version 2>/dev/null | grep "^v${required_node}\." >/dev/null; then
+    fail_fatal "Node.js ${required_node} was installed but can't be found in ${NVM_DIR_PATH}/versions/node."
+    return 1
+  fi
 
   local node_v
   node_v="$(node --version 2>/dev/null || echo 'unknown')"

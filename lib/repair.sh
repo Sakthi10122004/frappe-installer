@@ -155,7 +155,6 @@ repair_bench_files() {
   cd "${BENCH_DIR}"
   export PATH="${HOME}/.local/bin:${PATH}"
   nvm_load
-  nvm use "${FRAPPE_CONFIG[node]}" >/dev/null 2>&1 || true
 
   _bench_secrets clear
 
