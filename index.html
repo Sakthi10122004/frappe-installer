@@ -284,6 +284,7 @@
       <li><a href="#why">Why</a></li>
       <li><a href="#how">How it works</a></li>
       <li><a href="#features">Features</a></li>
+      <li><a href="#existing">Repair &amp; apps</a></li>
       <li><a href="#isolation">Isolation</a></li>
       <li><a href="#install">Install</a></li>
       <li><a href="https://github.com/Sakthi10122004/frappe-installer">GitHub</a></li>
@@ -297,7 +298,8 @@
     <div class="logo" id="logo" aria-label="Frappe Installer"></div>
     <p class="tagline"><span id="typed"></span><span class="cursor"></span></p>
     <p class="sub">Frappe 15 or 16 on Ubuntu or Debian — local development or a production server.
-      Isolated, resumable, self-healing, and verified before it says it's done.</p>
+      Isolated, resumable, self-healing, and verified before it says it's done. It also fixes an
+      existing bench and adds apps like ERPNext and HR to the site you pick.</p>
 
     <div class="cmd">
       <code><span class="dollar">$ </span><span class="grad">npm create frappe@latest</span></code>
@@ -306,7 +308,7 @@
     <p class="note">npm downloads it for you — press <b>y</b> when it asks <i>“Ok to proceed?”</i>
       <br>or install the command once: <code>npm i -g create-frappe</code> then <code>create-frappe</code></p>
     <div class="hero-meta">
-      <span>Frappe 15 &amp; 16</span><span>Ubuntu 22.04 – 26.04</span><span>Debian 12 &amp; 13</span><span>local &amp; production</span>
+      <span>Frappe 15 &amp; 16</span><span>Ubuntu 22.04 – 26.04</span><span>Debian 12 &amp; 13</span><span>local &amp; production</span><span>ERPNext, HR, CRM… or any Git app</span>
     </div>
 
     <div class="track" id="track" aria-hidden="true"></div>
@@ -335,13 +337,14 @@
       reading tracebacks at midnight.</p>
 
     <div class="pain">
-      <div class="pain-item reveal"><h3>Exact versions, or nothing</h3><p>Frappe 16 needs Python 3.14 (exactly), Node 24, MariaDB 11.8 and Redis — Frappe 15 needs Python 3.10 and Node 18. The system's own versions are usually wrong.</p></div>
+      <div class="pain-item reveal"><h3>Exact versions, or nothing</h3><p>Frappe 16 needs Python 3.14 (exactly), Node 24, MariaDB 11.8 and Redis — Frappe 15 needs Python 3.11 and Node 18. The system's own versions are usually wrong.</p></div>
       <div class="pain-item reveal"><h3>MariaDB is a minefield</h3><p>utf8mb4 settings, root using socket auth, a password nobody wrote down, and on Ubuntu an AppArmor profile that silently blocks the database from starting.</p></div>
       <div class="pain-item reveal"><h3>Node.js mismatches</h3><p>An older system Node makes <code>bench start</code> fail with "engine node is incompatible" — even after you installed the right one, if the terminal was already open.</p></div>
       <div class="pain-item reveal"><h3>Two benches collide</h3><p>A second install reuses the same ports (8000, 13000, 11000) and the same database server — they can't run together, and their caches and job queues mix.</p></div>
       <div class="pain-item reveal"><h3>Upgrades break halfway</h3><p>15 → 16 means switching branches, rebuilding the Python environment on a new version and migrating — in the right order, or it fails with a SyntaxError.</p></div>
       <div class="pain-item reveal"><h3>Production is another project</h3><p>nginx, supervisor, the scheduler, HTTPS, a firewall, file permissions for www-data — and <code>bench setup production</code> can break other sites on the server.</p></div>
       <div class="pain-item reveal"><h3>Small things, big failures</h3><p>Missing time-zone data (<code>Asia/Calcutta</code>), a patched-Qt wkhtmltopdf, a busy apt lock, a dropped connection mid-download.</p></div>
+      <div class="pain-item reveal"><h3>Adding an app is a chore</h3><p>Find the right branch for your Frappe version, fetch what it requires first (HR needs ERPNext), then <code>get-app</code>, <code>install-app</code> and a build — with the right Node.js.</p></div>
       <div class="pain-item reveal"><h3>Interrupted = broken</h3><p>Stop half way and you're left with a half-made bench, a half-configured package and no idea what's done and what isn't.</p></div>
     </div>
 
@@ -375,7 +378,7 @@ bench start   # → error: engine "node" is incompatible …</pre>
 <span class="dim">  …answer 3 questions…</span>
 
   <span class="ok">✔  FRAPPE 16 IS READY</span>
-  <span class="ok">✔</span> 20 of 20 health checks passed
+  <span class="ok">✔</span> 22 of 22 health checks passed
   <span class="ok">✔</span> Site answered HTTP 200
   <span class="dim">Run</span>  cd ~/frappe16/frappe-bench &amp;&amp; ./start</pre>
       </div>
@@ -424,26 +427,31 @@ bench start   # → error: engine "node" is incompatible …</pre>
         <ul><li>Names the exact step that failed</li><li>Shows the real error line, not a traceback dump</li><li>Suggests the fix for 20+ known problems</li><li>Never rolls back or deletes anything</li></ul></div>
 
       <div class="card reveal"><span class="key">[4]</span>
-        <h3><span class="mark">◉</span>Respects existing Frappe</h3>
-        <p class="tag grad">Keep · update · upgrade · alongside</p>
-        <ul><li>Detects every bench on the machine</li><li>Upgrade 15 → 16 in place, after a full backup</li><li>Finishes an upgrade that stopped half way</li><li>Never drops a database or touches other benches</li></ul></div>
+        <h3><span class="mark">◉</span>Fix &amp; upgrade existing Frappe</h3>
+        <p class="tag grad">Repair · update · upgrade · alongside</p>
+        <ul><li><code>--repair</code>: HTTP 500, wrong Node.js, missing assets, shared ports</li><li>Lists problems first; each ends <span class="ok">Fixed</span> or <span class="warn">Still there</span></li><li>Upgrade 15 → 16 in place, after a full backup</li><li>Never drops a database or touches other benches</li></ul></div>
 
       <div class="card reveal"><span class="key">[5]</span>
+        <h3><span class="mark">◉</span>Install apps</h3>
+        <p class="tag grad">Your bench, your site, your apps</p>
+        <ul><li>ERPNext, HR, CRM, Helpdesk, LMS and more</li><li>Or paste any Git link and pick the branch</li><li>Right branch for Frappe 15/16, requirements first</li><li>Site backed up before anything is installed</li></ul></div>
+
+      <div class="card reveal"><span class="key">[6]</span>
         <h3><span class="mark">◉</span>Production mode</h3>
         <p class="tag grad">From laptop to server</p>
         <ul><li>supervisor + nginx, served by your domain</li><li>Scheduler on, restarts on failure and boot</li><li>Let's Encrypt HTTPS &amp; ufw firewall <span class="warn">(beta)</span></li><li>Other nginx sites left untouched</li></ul></div>
 
-      <div class="card reveal"><span class="key">[6]</span>
+      <div class="card reveal"><span class="key">[7]</span>
         <h3><span class="mark">◉</span>Secure by default</h3>
         <p class="tag grad">Nothing piped into a shell</p>
-        <ul><li>Downloads pinned to SHA-256 / git commit</li><li>MariaDB root is never changed</li><li>Passwords never on screen or in <code>ps</code></li><li>Checks network exposure and file permissions</li></ul></div>
-
-      <div class="card reveal"><span class="key">[7]</span>
-        <h3><span class="mark">◉</span>Verified, not assumed</h3>
-        <p class="tag grad">20+ health checks</p>
-        <ul><li>Database, Redis, Node, Python, assets</li><li>An HTTP request to the new site</li><li>Success screen says <em>why</em> it's ready</li><li>Warnings named, never hidden</li></ul></div>
+        <ul><li>Downloads pinned to SHA-256 / git commit</li><li>MariaDB root is never changed</li><li>Passwords never on screen or in <code>ps</code></li><li>Git links with tokens refused; https/ssh only</li></ul></div>
 
       <div class="card reveal"><span class="key">[8]</span>
+        <h3><span class="mark">◉</span>Verified, not assumed</h3>
+        <p class="tag grad">22 health checks</p>
+        <ul><li>Database, Redis, Node, Python, assets</li><li>An HTTP request to the new site</li><li>Success screen says <em>why</em> it's ready</li><li>Warnings named, never hidden</li></ul></div>
+
+      <div class="card reveal"><span class="key">[9]</span>
         <h3><span class="mark">◉</span>A terminal you enjoy</h3>
         <p class="tag grad">Arrow keys, not y/N walls</p>
         <ul><li>Animated banner and progress track</li><li>Option cards, Yes/No toggles</li><li>Live spinner with the current log line</li><li>Plain output for CI and pipes</li></ul></div>
@@ -453,10 +461,56 @@ bench start   # → error: engine "node" is incompatible …</pre>
 
 <hr class="rule">
 
+<!-- ======================= EXISTING BENCHES ======================= -->
+<section id="existing">
+  <div class="wrap">
+    <div class="eyebrow reveal"><b>04</b> · already have Frappe?</div>
+    <h2 class="reveal">Fix it. <span class="grad">Add apps to it.</span></h2>
+    <p class="lead reveal">Run the installer on a machine with Frappe and it offers <b>Fix problems</b> and
+      <b>Install apps</b> for the bench you pick. Both runs below are from the test machines (long lines shortened).</p>
+
+    <div class="versus">
+      <div class="vs-box reveal">
+        <header><span class="ok">--repair</span><span class="dim">a site with no users, Node.js unpinned, JS deleted</span></header>
+<pre>  <span style="color:var(--cyan)">→</span> Checking ~/frappe16/frappe-bench for problems (read-only)...
+  <span class="warn">⚠</span> Found 3 problem(s):
+    <span class="warn">•</span> Node.js/Yarn aren't pinned for this bench: 'bench start'
+      uses whatever the terminal has
+    <span class="warn">•</span> Site frappe.local was never fully set up (no users):
+      every page fails with HTTP 500
+    <span class="warn">•</span> Frontend assets are missing or incomplete
+  <span class="dim">  These are fixed below. Nothing is upgraded and
+    no data is deleted.</span>
+
+  <span style="font-weight:700">Repair results</span>
+  <span class="ok">✔</span> Fixed: Node.js/Yarn aren't pinned for this bench…
+  <span class="ok">✔</span> Fixed: Site frappe.local was never fully set up…
+  <span class="ok">✔</span> Fixed: Frontend assets are missing or incomplete…</pre>
+      </div>
+      <div class="vs-box reveal">
+        <header><span class="ok">--apps</span><span class="dim">HR from the list · CRM from a Git link</span></header>
+<pre>  <span class="ok">✔</span> Apps on frappe.local: frappe
+  <span class="ok">✔</span> Downloading hrms <span class="dim">(version-16)</span>        <span class="dim">1m 28s</span>
+  <span style="color:var(--cyan)">→</span> hrms needs erpnext — adding it too
+  <span class="ok">✔</span> Downloading erpnext <span class="dim">(version-16)</span>     <span class="dim">1m 18s</span>
+  <span class="ok">✔</span> Downloading crm <span class="dim">(version-16)</span>         <span class="dim">1m 13s</span>
+  <span class="ok">✔</span> Backing up frappe.local first         <span class="dim">2s</span>
+  <span class="ok">✔</span> Installing erpnext on frappe.local    <span class="dim">2m 09s</span>
+  <span class="ok">✔</span> Installing hrms on frappe.local       <span class="dim">1m 09s</span>
+  <span class="ok">✔</span> Installing crm on frappe.local        <span class="dim">18s</span>
+
+  <span class="ok">✔ Installed on frappe.local: erpnext hrms crm</span></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<hr class="rule">
+
 <!-- ======================= ISOLATION ======================= -->
 <section id="isolation">
   <div class="wrap">
-    <div class="eyebrow reveal"><b>04</b> · architecture</div>
+    <div class="eyebrow reveal"><b>05</b> · architecture</div>
     <h2 class="reveal">Three layers, <span class="grad">one hard rule each</span>.</h2>
     <p class="lead reveal">That's how a second install can't break the first — and why the installer
       can prove it.</p>
@@ -486,7 +540,7 @@ bench start   # → error: engine "node" is incompatible …</pre>
 <!-- ======================= PLATFORMS ======================= -->
 <section id="platforms">
   <div class="wrap">
-    <div class="eyebrow reveal"><b>05</b> · tested on every release</div>
+    <div class="eyebrow reveal"><b>06</b> · tested on every release</div>
     <h2 class="reveal">Fresh machines, <span class="grad">every single release</span>.</h2>
     <p class="lead reveal">Nothing is published unless full installs pass on clean systems in CI.</p>
     <div class="table-wrap reveal">
@@ -494,7 +548,7 @@ bench start   # → error: engine "node" is incompatible …</pre>
         <thead><tr><th>Platform</th><th>Frappe 15</th><th>Frappe 16</th></tr></thead>
         <tbody>
           <tr><td>Ubuntu 22.04</td><td class="ok">✔ tested</td><td class="dim">— not supported by Frappe</td></tr>
-          <tr><td>Ubuntu 24.04</td><td class="ok">✔ upgrade 15 → 16</td><td class="ok">✔ local · production · npm · two side by side</td></tr>
+          <tr><td>Ubuntu 24.04</td><td class="ok">✔ upgrade 15 → 16</td><td class="ok">✔ local · production · npm · two side by side · repair · add apps</td></tr>
           <tr><td>Ubuntu 26.04</td><td class="dim">—</td><td class="ok">✔ tested</td></tr>
           <tr><td>Debian 12</td><td class="ok">✔ tested</td><td class="dim">— not supported by Frappe</td></tr>
           <tr><td>Debian 13</td><td class="dim">—</td><td class="ok">✔ tested</td></tr>
@@ -509,7 +563,7 @@ bench start   # → error: engine "node" is incompatible …</pre>
 <!-- ======================= INSTALL ======================= -->
 <section id="install">
   <div class="wrap">
-    <div class="eyebrow reveal"><b>06</b> · get started</div>
+    <div class="eyebrow reveal"><b>07</b> · get started</div>
     <h2 class="reveal">One command. <span class="grad">Three questions.</span></h2>
     <p class="lead reveal">Needs Ubuntu 22.04+ or Debian 12+, a user with sudo, and Node.js only to
       start the installer — it brings the Node.js Frappe needs by itself.</p>
@@ -523,6 +577,14 @@ bench start   # → error: engine "node" is incompatible …</pre>
 <pre><span class="c">$</span> npm create frappe@latest -- \
     --env prod --version 16 \
     --domain erp.example.com</pre></div>
+      <div class="inst reveal"><h3>Fix an existing bench</h3><p>Lists what's wrong first, then fixes it. Data kept.</p>
+<button class="copy inst-copy" data-copy="npm create frappe@latest -- --repair">copy</button>
+<pre><span class="c">$</span> npm create frappe@latest -- --repair</pre></div>
+      <div class="inst reveal"><h3>Add apps to a site</h3><p>Pick from the list, or paste a Git link and a branch.</p>
+<button class="copy inst-copy" data-copy="npm create frappe@latest -- --apps">copy</button>
+<pre><span class="c">$</span> npm create frappe@latest -- --apps
+<span class="c"># in scripts:</span>
+<span class="c">$</span> … -- --add-app erpnext</pre></div>
       <div class="inst reveal"><h3>Without Node.js</h3><p>Download a release, verify, run.</p>
 <button class="copy inst-copy" data-copy="sha256sum -c SHA256SUMS &amp;&amp; tar -xzf create-frappe-*.tgz &amp;&amp; ./package/install-frappe.sh">copy</button>
 <pre><span class="c"># from GitHub Releases</span>
@@ -620,7 +682,7 @@ bench start   # → error: engine "node" is incompatible …</pre>
     ["Node.js + Python", "The exact versions via nvm and uv — your system's own are untouched."],
     ["Bench", "bench init on the tested version, own ports, a ./start that picks the right Node."],
     ["Site", "Created with passwords kept off the command line; credentials saved privately."],
-    ["Verification", "20+ checks, an HTTP request, and proof other environments are unchanged."]
+    ["Verification", "22 checks, an HTTP request, and proof other environments are unchanged."]
   ];
   var steps = document.getElementById("steps");
   STAGES.forEach(function (st, i) {
@@ -699,7 +761,7 @@ bench start   # → error: engine "node" is incompatible …</pre>
   }
   // Each item: a line (string), or {spin: label, secs, done} for a spinner step.
   var SCRIPT = [].concat(
-    ["  " + D("Universal installer & environment manager  ·  v1.0.0-rc.1")],
+    ["  " + D("Universal installer & environment manager  ·  v1.0.0")],
     stage(1, "System detection", "1s"),
     ["  " + OK + " Detected: Ubuntu 24.04 LTS (x86_64)", "  " + OK + " Passwordless sudo available", "  " + OK + " Internet connectivity confirmed"],
     stage(3, "Environment setup", "6s"),
@@ -725,7 +787,7 @@ bench start   # → error: engine "node" is incompatible …</pre>
      '  <span class="ok">╭──────────────────────────────────────────────────────╮</span>',
      '  <span class="ok">│</span>   <span class="ok" style="font-weight:700">✔  FRAPPE 16 IS READY</span>                              <span class="ok">│</span>',
      '  <span class="ok">│</span>                                                      <span class="ok">│</span>',
-     '  <span class="ok">│</span>   ' + OK + ' 20 of 20 health checks passed                    <span class="ok">│</span>',
+     '  <span class="ok">│</span>   ' + OK + ' 22 of 22 health checks passed                    <span class="ok">│</span>',
      '  <span class="ok">│</span>   ' + OK + ' Site answered HTTP 200 — up and serving pages    <span class="ok">│</span>',
      '  <span class="ok">│</span>   ' + D("Open ") + ' <span style="color:var(--cyan)">http://frappe.local:8001</span>                     <span class="ok">│</span>',
      '  <span class="ok">│</span>   ' + D("Run  ") + ' cd ~/frappe16/frappe-bench &amp;&amp; ./start        <span class="ok">│</span>',
