@@ -17,6 +17,7 @@
 REPAIR_PROBLEMS=()          # found by the last repair_diagnose
 REPAIR_PROBLEMS_BEFORE=()   # found before repairing, for the final report
 REPAIR_FIXED_COUNT=0
+REPAIR_NOTES=()             # worth knowing, but not something repair changes
 
 # repair_diagnose BENCH SITE VERSION — fill REPAIR_PROBLEMS with what is
 # wrong with BENCH (and its site SITE). Read-only: changes nothing.
@@ -24,6 +25,7 @@ repair_diagnose() {
   # `local` scoping: the helpers called below read BENCH_DIR.
   local BENCH_DIR="$1" site="$2" ver="$3"
   REPAIR_PROBLEMS=()
+  REPAIR_NOTES=()
   [[ -d "${BENCH_DIR}" ]] || return 0
 
   local node=""
@@ -91,6 +93,44 @@ repair_diagnose() {
     fi
   fi
 
+  # Ports shared with another bench (one Redis = each other's jobs/caches)
+  local clash clashes="" redis_shared=0 mine_redis
+  mine_redis="$(bench_ports "${BENCH_DIR}" | awk '{print " " $3 " " $4 " "}')"
+  while IFS= read -r clash; do
+    [[ -n "${clash}" ]] || continue
+    local p list=""
+    for p in ${clash#*:}; do
+      list+="${list:+, }${p}"
+      [[ "${mine_redis}" == *" ${p} "* ]] && redis_shared=1
+    done
+    clashes+="${clashes:+; }$(ui_short_path "$(dirname "${clash%%:*}")") (${list})"
+  done < <(bench_port_clashes "${BENCH_DIR}")
+  if [[ -n "${clashes}" ]]; then
+    if [[ "${redis_shared}" -eq 1 ]]; then
+      REPAIR_PROBLEMS+=("Shares ports with other benches — ${clashes}: run together, one bench's workers would run the other's background jobs and their caches would mix")
+    else
+      REPAIR_PROBLEMS+=("Shares ports with other benches — ${clashes}: run together, the second 'bench start' fails")
+    fi
+  fi
+
+  # Site name also used by another bench: browsers keep login cookies per
+  # host name (not per port), so signing in to one signs you out of the other.
+  local other
+  if [[ -n "${site}" ]]; then
+    for other in "${DISCOVERED_BENCHES[@]}"; do
+      [[ "${other}" != "${BENCH_DIR}" && -d "${other}/sites/${site}" ]] || continue
+      REPAIR_NOTES+=("Site name ${site} is also used by $(ui_short_path "${other}"): the browser shares one login between them (signing in to one signs you out of the other). Create new sites with their own names, e.g. bench new-site $(basename "$(dirname "${BENCH_DIR}")").local")
+    done
+  fi
+
+  # Folder named after another Frappe version (upgraded in place)
+  local folder folder_ver
+  folder="$(basename "$(dirname "${BENCH_DIR}")")"
+  folder_ver="$(sed -nE 's/^frappe-?([0-9]+)([^0-9].*)?$/\1/p' <<< "${folder}")"
+  if [[ -n "${folder_ver}" && -n "${ver}" && "${folder_ver}" != "${ver}" ]]; then
+    REPAIR_NOTES+=("The folder is called ${folder} but holds Frappe ${ver} (upgraded in place). That's only a name: moving the bench would break it (its Python environment and services use the full path), so it's left as is.")
+  fi
+
   # Frontend assets
   if ! assets_complete; then
     REPAIR_PROBLEMS+=("Frontend assets are missing or incomplete (pages load without styles/scripts)")
@@ -102,11 +142,14 @@ repair_print_problems() {
   local p
   if [[ "${#REPAIR_PROBLEMS[@]}" -eq 0 ]]; then
     ui_ok "No problems found"
-    return 0
+  else
+    ui_warn "Found ${#REPAIR_PROBLEMS[@]} problem(s):"
+    for p in "${REPAIR_PROBLEMS[@]}"; do
+      ui_line "    ${C_YELLOW}•${C_RESET} ${p}"
+    done
   fi
-  ui_warn "Found ${#REPAIR_PROBLEMS[@]} problem(s):"
-  for p in "${REPAIR_PROBLEMS[@]}"; do
-    ui_line "    ${C_YELLOW}•${C_RESET} ${p}"
+  for p in "${REPAIR_NOTES[@]}"; do
+    ui_info "Note: ${p}"
   done
 }
 

@@ -238,6 +238,7 @@ existing_environment_wizard() {
         ui_warn "Frappe ${ver} at $(ui_short_path "${bench}") has problems:"
         local p
         for p in "${REPAIR_PROBLEMS[@]}"; do ui_line "    ${C_YELLOW}•${C_RESET} ${p}"; done
+        for p in "${REPAIR_NOTES[@]}"; do ui_info "Note: ${p}"; done
         actions+=("Fix problems|${#REPAIR_PROBLEMS[@]} problem(s) found|Fixes them, keeps your data|Nothing gets upgraded")
       else
         actions+=("Check & repair|No problems found|Re-checks everything|Nothing gets upgraded")

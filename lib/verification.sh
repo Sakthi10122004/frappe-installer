@@ -202,7 +202,7 @@ _verify_highlights() {
   local -a h=()
   [[ -n "${HTTP_PROOF}" ]] && h+=("${HTTP_PROOF}")
   if ! _vfailed "Site database accessible" && ! _vfailed "Administrator and Guest users provisioned"; then
-    h+=("Database connected · Administrator account created")
+    h+=("Database connected · Administrator account $([[ "${SITE_JUST_CREATED:-0}" -eq 1 ]] && echo created || echo present)")
   fi
   if ! _vfailed "MariaDB running" && ! _vfailed "Redis of this environment" && ! _vfailed "Frontend assets built"; then
     h+=("MariaDB, Redis and frontend assets all working")
@@ -431,7 +431,9 @@ print_final_output() {
 
   # Database credentials
   ui_summary_header "DATABASE"
-  if [[ -n "${DB_HOST}" ]]; then
+  if [[ "${DB_MODE}" == "instance" ]]; then
+    ui_line "  MariaDB Server: own instance $(db_instance_unit) at 127.0.0.1:${DB_INSTANCE_PORT} (this environment only)"
+  elif [[ -n "${DB_HOST}" ]]; then
     ui_line "  MariaDB Server: ${DB_HOST}:${DB_PORT:-3306} (external)"
   else
     ui_line "  MariaDB Root: unchanged (use: sudo mariadb -u root)"

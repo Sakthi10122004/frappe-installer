@@ -32,22 +32,46 @@ site_wizard() {
     return 0
   fi
 
+  # A name another bench already uses would share the browser's login
+  # cookies with it (cookies go by host name, not port): suggest a free one.
+  local suggestion="${DEFAULT_SITE_NAME}" n=2
+  while [[ -n "$(site_name_used_elsewhere "${suggestion}")" ]]; do
+    suggestion="frappe${SELECTED_FRAPPE_VERSION}-${n}.local"; n=$((n + 1))
+  done
+
   if [[ "${NON_INTERACTIVE}" -eq 1 ]]; then
-    SITE_NAME="${DEFAULT_SITE_NAME}"
+    SITE_NAME="${suggestion}"
     return 0
   fi
 
   ui_summary_header "CREATE SITE"
   ui_blank
 
+  local used
   while true; do
-    SITE_NAME="$(ui_ask "Site name" "${DEFAULT_SITE_NAME}")"
-    if _validate_site_name "${SITE_NAME}"; then
-      break
+    SITE_NAME="$(ui_ask "Site name" "${suggestion}")"
+    if ! _validate_site_name "${SITE_NAME}"; then
+      ui_fail "Invalid site name: ${SITE_NAME}"
+      ui_line "  Site names must be valid hostnames (e.g., frappe.local, mysite.example.com)"
+      continue
     fi
-    ui_fail "Invalid site name: ${SITE_NAME}"
-    ui_line "  Site names must be valid hostnames (e.g., frappe.local, mysite.example.com)"
+    used="$(site_name_used_elsewhere "${SITE_NAME}")"
+    if [[ -n "${used}" ]]; then
+      ui_warn "${SITE_NAME} is already a site in $(ui_short_path "${used}")."
+      ui_line "  ${C_DIM}Browsers keep logins per name, so signing in to one would sign you out of the other.${C_RESET}"
+      ui_confirm "Use ${SITE_NAME} anyway?" 1 || continue
+    fi
+    break
   done
+}
+
+# site_name_used_elsewhere NAME — the first other bench that has a site NAME.
+site_name_used_elsewhere() {
+  local b
+  for b in "${DISCOVERED_BENCHES[@]}"; do
+    [[ "${b}" != "${BENCH_DIR}" && -d "${b}/sites/$1" ]] && { echo "${b}"; return 0; }
+  done
+  return 0
 }
 
 # ---- Administrator password prompt -----------------------------------------

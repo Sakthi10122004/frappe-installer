@@ -16,7 +16,7 @@ assert_eq() {
 }
 
 source lib/constants.sh
-ui_info() { :; }; ui_warn() { :; }; ui_line() { :; }; ui_ok() { :; }
+ui_info() { :; }; ui_warn() { :; }; ui_line() { :; }; ui_ok() { :; }; ui_short_path() { echo "$1"; }
 source lib/site.sh
 source lib/isolation.sh
 source lib/repair.sh
@@ -92,6 +92,28 @@ getent() { return 2; }
 assert_eq "site doesn't resolve" "1" "$(has "doesn't resolve")"
 getent() { [[ "$2" == "s.local" ]]; }
 assert_eq "back to healthy" "0" "$(count)"
+
+echo "== other benches: shared ports, shared site name, folder name =="
+O="${TMP}/frappe16b/frappe-bench"; mkdir -p "${O}/sites"
+echo '{"webserver_port": 8000, "redis_cache": "redis://127.0.0.1:13000", "redis_queue": "redis://127.0.0.1:11000"}' > "${O}/sites/common_site_config.json"
+echo '{"webserver_port": 8000}' > "${B}/sites/common_site_config.json"   # legacy defaults: 9000/13000/11000/6787
+DISCOVERED_BENCHES=("${B}" "${O}")
+assert_eq "shared Redis ports → jobs/caches mix" "1" "$(has "background jobs")"
+assert_eq "…the ports are named" "1" "$(has "8000, 9000, 13000, 11000, 6787")"
+echo '{"webserver_port": 8007, "socketio_port": 9007, "redis_cache": "redis://127.0.0.1:13007", "redis_queue": "redis://127.0.0.1:11007", "file_watcher_port": 6794}' > "${B}/sites/common_site_config.json"
+assert_eq "own ports → no clash" "0" "$(count)"
+echo '{"webserver_port": 8007, "socketio_port": 9007, "redis_cache": "redis://127.0.0.1:13007", "redis_queue": "redis://127.0.0.1:11007"}' > "${B}/sites/common_site_config.json"
+assert_eq "only live-reload 6787 shared → second bench start fails" "1" "$(has "second 'bench start' fails")"
+echo '{"webserver_port": 8007, "socketio_port": 9007, "redis_cache": "redis://127.0.0.1:13007", "redis_queue": "redis://127.0.0.1:11007", "file_watcher_port": 6794}' > "${B}/sites/common_site_config.json"
+mkdir -p "${O}/sites/s.local"
+repair_diagnose "${B}" s.local 16
+assert_eq "same site name in another bench → a note, not a problem" "1 0" \
+  "$(printf '%s\n' "${REPAIR_NOTES[@]}" | grep -c 'also used by' || true) ${#REPAIR_PROBLEMS[@]}"
+F="${TMP}/frappe15/frappe-bench"; mkdir -p "${F}"
+repair_diagnose "${F}" "" 16
+assert_eq "folder frappe15 holding Frappe 16 → a note" "1" "$(printf '%s\n' "${REPAIR_NOTES[@]}" | grep -c 'called frappe15 but holds Frappe 16' || true)"
+repair_diagnose "${F}" "" 15
+assert_eq "folder matching the version → no note" "0" "$(printf '%s\n' "${REPAIR_NOTES[@]}" | grep -c 'called' || true)"
 
 echo ""
 echo "============================================================"

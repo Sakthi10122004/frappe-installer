@@ -22,6 +22,7 @@ WEB_PORT=8000
 SOCKETIO_PORT=9000
 REDIS_CACHE_PORT=13000
 REDIS_QUEUE_PORT=11000
+WATCHER_PORT=6787     # `bench watch` live-reload server (file_watcher_port)
 DB_INSTANCE_PORT=""
 DB_MODE=""            # instance | shared | external
 
@@ -43,6 +44,7 @@ env_plan() {
     IFS=$'\x1f' read -r ENV_ID slot WEB_PORT SOCKETIO_PORT REDIS_CACHE_PORT REDIS_QUEUE_PORT \
       DB_INSTANCE_PORT db_mode <<< "${entry}"
     ENV_SLOT="${slot}"
+    WATCHER_PORT=$((6787 + slot))
     if [[ -z "${DB_MODE}" ]]; then DB_MODE="${db_mode:-shared}"; fi
   elif [[ "${INSTALL_MODE}" =~ ^(keep|update|upgrade)$ ]] || is_valid_bench_dir "${BENCH_DIR}"; then
     # A bench made before environments existed: leave it exactly as it is —
@@ -50,6 +52,16 @@ env_plan() {
     ENV_ID="$(_env_id_from_path)"
     _read_bench_ports
     if [[ -z "${DB_MODE}" ]]; then DB_MODE="shared"; fi
+    # Repair of a local bench whose ports another bench also uses (benches
+    # from installer versions before environments all got 8000/9000/13000/
+    # 11000/6787): give it a set of its own. Its database stays where it is.
+    if [[ "${INSTALL_MODE}" == "keep" && "${ENVIRONMENT_TYPE:-local}" != "prod" ]] \
+       && [[ -n "$(bench_port_clashes "${BENCH_DIR}")" ]]; then
+      ENV_ID="$(_env_unique_id "${ENV_ID}")"
+      _allocate_slot
+      DB_INSTANCE_PORT=""
+      ui_info "${ENV_ID} shares ports with another bench — it gets its own: web ${WEB_PORT}, socketio ${SOCKETIO_PORT}, redis ${REDIS_CACHE_PORT}/${REDIS_QUEUE_PORT}, live reload ${WATCHER_PORT}"
+    fi
   else
     ENV_ID="$(_env_unique_id "$(_env_id_from_path)")"
     _allocate_slot
@@ -97,7 +109,7 @@ _allocate_slot() {
   local n used
   used=" $(registry_env_ports) "
   for (( n = 1; n < 100; n++ )); do
-    local -a ports=($((8000 + n)) $((9000 + n)) $((13000 + n)) $((11000 + n)) $((3306 + n)))
+    local -a ports=($((8000 + n)) $((9000 + n)) $((13000 + n)) $((11000 + n)) $((3306 + n)) $((6787 + n)))
     local p clash=0
     for p in "${ports[@]}"; do
       if [[ "${used}" == *" ${p} "* ]] || port_in_use "${p}"; then clash=1; break; fi
@@ -106,12 +118,47 @@ _allocate_slot() {
       ENV_SLOT="${n}"
       WEB_PORT="${ports[0]}"; SOCKETIO_PORT="${ports[1]}"
       REDIS_CACHE_PORT="${ports[2]}"; REDIS_QUEUE_PORT="${ports[3]}"
-      DB_INSTANCE_PORT="${ports[4]}"
+      DB_INSTANCE_PORT="${ports[4]}"; WATCHER_PORT="${ports[5]}"
       return 0
     fi
   done
   fail_fatal "No free set of ports found for a new environment (slots 1–99 all taken)."
   exit 1
+}
+
+# bench_ports BENCH — "web socketio redis_cache redis_queue watcher" of BENCH,
+# from its own config (bench's defaults where a value isn't set).
+bench_ports() {
+  local conf="$1/sites/common_site_config.json"
+  [[ -f "${conf}" ]] || return 0
+  python3 - "${conf}" <<'PYEOF' 2>/dev/null || true
+import json, sys
+from urllib.parse import urlparse
+c = json.load(open(sys.argv[1]))
+print(c.get("webserver_port") or 8000, c.get("socketio_port") or 9000,
+      urlparse(c.get("redis_cache") or "redis://127.0.0.1:13000").port or 13000,
+      urlparse(c.get("redis_queue") or "redis://127.0.0.1:11000").port or 11000,
+      c.get("file_watcher_port") or 6787)
+PYEOF
+}
+
+# bench_port_clashes BENCH — "other-bench: port port…" for every other known
+# bench using one of BENCH's ports (empty when BENCH's ports are its own).
+# Two benches on one Redis run each other's background jobs and mix caches;
+# on one web/live-reload port, the second `bench start` fails.
+bench_port_clashes() {
+  local bench="$1" other mine theirs p shared
+  mine=" $(bench_ports "${bench}") "
+  [[ -n "${mine// /}" ]] || return 0
+  for other in "${DISCOVERED_BENCHES[@]}"; do
+    [[ "${other}" == "${bench}" || ! -d "${other}" ]] && continue
+    theirs="$(bench_ports "${other}")"
+    shared=""
+    for p in ${theirs}; do
+      [[ "${mine}" == *" ${p} "* ]] && shared+=" ${p}"
+    done
+    if [[ -n "${shared}" ]]; then echo "${other}:${shared}"; fi
+  done
 }
 
 # _read_bench_ports — an existing bench's ports, from its own config.
@@ -126,9 +173,10 @@ print(c.get("webserver_port") or 8000)
 print(c.get("socketio_port") or 9000)
 print(urlparse(c.get("redis_cache", "redis://127.0.0.1:13000")).port or 13000)
 print(urlparse(c.get("redis_queue", "redis://127.0.0.1:11000")).port or 11000)
+print(c.get("file_watcher_port") or 6787)
 PYEOF
 )" || return 0
-  { read -r WEB_PORT; read -r SOCKETIO_PORT; read -r REDIS_CACHE_PORT; read -r REDIS_QUEUE_PORT; } <<< "${values}"
+  { read -r WEB_PORT; read -r SOCKETIO_PORT; read -r REDIS_CACHE_PORT; read -r REDIS_QUEUE_PORT; read -r WATCHER_PORT; } <<< "${values}"
 }
 
 # ---- Applying the plan to the bench --------------------------------------------
@@ -139,7 +187,7 @@ env_apply_ports() {
   [[ -n "${ENV_SLOT}" ]] || return 0      # existing bench: keep its ports
   cd "${BENCH_DIR}"
   export PATH="${HOME}/.local/bin:${PATH}"
-  run_step "Giving ${ENV_ID} its own ports (web ${WEB_PORT}, socketio ${SOCKETIO_PORT}, redis ${REDIS_CACHE_PORT}/${REDIS_QUEUE_PORT})" \
+  run_step "Giving ${ENV_ID} its own ports (web ${WEB_PORT}, socketio ${SOCKETIO_PORT}, redis ${REDIS_CACHE_PORT}/${REDIS_QUEUE_PORT}, live reload ${WATCHER_PORT})" \
     "environment ports" _env_write_ports
 }
 
@@ -149,6 +197,9 @@ _env_write_ports() {
   bench set-config -g redis_cache "redis://127.0.0.1:${REDIS_CACHE_PORT}"
   bench set-config -g redis_queue "redis://127.0.0.1:${REDIS_QUEUE_PORT}"
   bench set-config -g redis_socketio "redis://127.0.0.1:${REDIS_QUEUE_PORT}"
+  # Two benches watching on the same live-reload port: the second `bench
+  # watch` dies with EADDRINUSE, and honcho stops its whole `bench start`.
+  bench set-config -g file_watcher_port "${WATCHER_PORT}"
   bench setup redis
   # `bench setup procfile` has no --yes (it asks before overwriting), and
   # only the web port in the Procfile depends on the environment — socketio
@@ -286,7 +337,8 @@ entry.update({"id": env_id, "framework_version": version, "db_mode": db_mode,
 if slot:
     entry["slot"] = int(slot)
     entry["ports"] = {"web": int(web), "socketio": int(sio), "redis_cache": int(rc),
-                      "redis_queue": int(rq), "db": int(db) if db else None}
+                      "redis_queue": int(rq), "db": int(db) if db else None,
+                      "watcher": 6787 + int(slot)}
 os.umask(0o077)
 tmp = reg + ".tmp"
 with open(tmp, "w") as f:

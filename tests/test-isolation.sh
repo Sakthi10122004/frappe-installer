@@ -128,6 +128,29 @@ assert_eq "web untouched" "web: bench serve  --port 8000" "$(grep '^web:' "${BEN
 assert_eq "worker untouched" "worker:  bench worker 1>> logs/worker.log 2>> logs/worker.error.log" \
   "$(grep '^worker:' "${BENCH_DIR}/Procfile")"
 
+echo "== live-reload (file_watcher_port) is per environment =="
+_allocate_slot
+assert_eq "slot N gets live reload 6787+N" "$((6787 + ENV_SLOT))" "${WATCHER_PORT}"
+
+echo "== repair gives a bench that shares ports with another its own =="
+L1="${HOME}/old1/frappe-bench"; L2="${HOME}/old2/frappe-bench"
+mkdir -p "${L1}/sites" "${L2}/sites" "${L1}/apps/frappe" "${L2}/apps/frappe"
+echo '{}' > "${L1}/sites/common_site_config.json"; echo '{}' > "${L2}/sites/common_site_config.json"
+DISCOVERED_BENCHES=("${L1}" "${L2}")
+assert_eq "two legacy benches on bench defaults clash" "${L2}: 8000 9000 13000 11000 6787" "$(bench_port_clashes "${L1}")"
+is_valid_bench_dir() { [[ -d "$1/apps/frappe" ]]; }
+svc_has_systemd() { return 0; }
+saved=("${BENCH_DIR}" "${INSTALL_PATH:-}" "${INSTALL_MODE}" "${DB_MODE}")
+BENCH_DIR="${L1}"; INSTALL_PATH="${HOME}/old1"; INSTALL_MODE=keep; DB_MODE=""; ENV_SLOT=""; ENVIRONMENT_TYPE=local
+env_plan >/dev/null
+assert_eq "repair: clashing legacy bench gets a slot" "1" "$([[ -n "${ENV_SLOT}" && "${WEB_PORT}" != 8000 ]] && echo 1 || echo 0)"
+assert_eq "…its database stays on the shared server" "shared" "${DB_MODE}"
+BENCH_DIR="${L2}"; INSTALL_PATH="${HOME}/old2"; INSTALL_MODE=update; DB_MODE=""; ENV_SLOT=""
+env_plan >/dev/null
+assert_eq "update (not repair) keeps a legacy bench's ports" "8000 " "${WEB_PORT} ${ENV_SLOT}"
+BENCH_DIR="${saved[0]}"; INSTALL_PATH="${saved[1]}"; INSTALL_MODE="${saved[2]}"; DB_MODE="${saved[3]}"
+DISCOVERED_BENCHES=()
+
 echo "== with-node: other projects' Node.js / Yarn can't affect Frappe =="
 # Fake nvm with three Node versions, each node printing its version; a
 # "terminal" PATH whose node is 22 and whose yarn is a corepack Yarn 4.

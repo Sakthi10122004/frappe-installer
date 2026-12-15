@@ -45,6 +45,22 @@
 
 ### Fixed
 
+- **Benches sharing ports.** Benches from older installer versions all used web 8000 and Redis
+  13000/11000, so two running at once shared one Redis: one bench's workers ran the other's
+  background jobs, and their caches mixed. `--repair` now detects this and gives the bench its
+  own ports (its database stays where it is).
+- **The live-reload port (`file_watcher_port`, 6787) is now per environment.** Before, a second
+  bench's `bench watch` failed with "address in use", and that stopped its whole `bench start`.
+- `--repair` notes when a site name is also used by another bench (browsers share one login
+  between them) and when a folder is named after another Frappe version (e.g. `frappe15`
+  holding an in-place upgraded Frappe 16). New installs suggest a site name no other bench
+  uses.
+- A private database instance was labelled "(external)" on the final screen.
+- "grep: binary file matches" appeared in the progress line during migrations.
+- The success screen said "Administrator account created" after a repair; it now says "present".
+- The installer no longer loads nvm into its own shell. nvm reads `~/.npmrc` directly and
+  refused to run when another project had set `prefix=` there. nvm now runs only to download
+  Node.js, with a private HOME, and the default alias it creates on first install is removed.
 - **The time-zone self-heal never worked on newer Ubuntu.** It checked for `tzdata-legacy` with
   `apt-cache policy … | grep -q`. Under `pipefail`, `grep` quitting early makes `apt-cache` exit
   with SIGPIPE (141), so the check read as false and only `tzdata` was reinstalled. It now adds
