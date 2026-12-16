@@ -125,6 +125,23 @@ if [[ "${rc}" -eq 0 && "${BREAK:-0}" == "1" ]]; then
   ' || exit 1
 fi
 
+# HELPER_ONLY=1: the bench manager's situation — after the install, frappe
+# loses its general sudo and keeps only the admin helper (as installed by
+# priv_helper_install). The second run must then manage without a password.
+if [[ "${rc}" -eq 0 && "${HELPER_ONLY:-0}" == "1" ]]; then
+  echo "==> Admin helper only: installing it, then removing frappe's general sudo"
+  docker exec "${name}" bash -c '
+    set -e
+    install -o root -g root -m 0755 -D /installer/lib/helper/frappe-installer-helper /usr/local/libexec/frappe-installer-helper
+    echo "frappe ALL=(root) NOPASSWD: /usr/local/libexec/frappe-installer-helper" > /etc/sudoers.d/frappe-installer-helper
+    chmod 440 /etc/sudoers.d/frappe-installer-helper
+    visudo -cf /etc/sudoers.d/frappe-installer-helper
+    rm -f /etc/sudoers.d/frappe' || exit 1
+  if docker exec -u frappe "${name}" sudo -n true 2>/dev/null; then
+    echo "==> FAIL: frappe still has general sudo"; rc=1
+  fi
+fi
+
 # Optional second run on the same machine (e.g. an upgrade).
 if [[ "${rc}" -eq 0 && -n "${THEN:-}" ]]; then
   echo "==> Second run: ${THEN}"
@@ -172,7 +189,7 @@ if [[ "${rc}" -eq 0 && -n "${CHECK_SITE:-}" ]]; then
       export PATH="$HOME/.local/bin:$PATH"
       ./with-node bench --site "${SITE}" list-apps
       grep -q "^MARIADB ROOT" "credentials/${SITE}.txt"
-      grep -A4 "^MARIADB ROOT" "credentials/${SITE}.txt" | grep -v "not known" | grep -q "Password:"
+      sed -n "/^MARIADB ROOT/,/^MARIADB ADMIN/p" "credentials/${SITE}.txt" | grep -A1 "^Password:" | tail -n1 | grep -v "not known" | grep -q "[^[:space:]]"
       getent hosts "${SITE}" >/dev/null'; then
     echo "==> FAIL: the new site ${CHECK_SITE} isn't working"
     rc=1

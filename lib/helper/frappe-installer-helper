@@ -1,0 +1,72 @@
+#!/bin/bash
+# ============================================================================
+# frappe-installer-helper — the only things the bench manager does as root
+# ============================================================================
+# Installed (with the user's consent) as root:root 0755 at
+#   /usr/local/libexec/frappe-installer-helper
+# with a sudoers rule that lets one user run exactly this file without a
+# password. The web page and the installer stay unprivileged; these three
+# narrow, validated operations are all they can ask root for:
+#
+#   hosts-add NAME     append "127.0.0.1 NAME" to /etc/hosts (if not there yet)
+#   db-start ID        start the existing private database frappe-db@ID
+#   nginx-reload       check the nginx configuration, then reload nginx
+#   version            print the helper's version
+#
+# Anything else is refused. No argument is ever passed to a shell.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 022
+
+HELPER_VERSION=1
+HOSTS=/etc/hosts
+# Tests only: an unprivileged caller may point at a scratch hosts file.
+# (sudo resets the environment, and root never honours this.)
+if [[ "${EUID}" -ne 0 && -n "${FIM_HELPER_HOSTS:-}" ]]; then HOSTS="${FIM_HELPER_HOSTS}"; fi
+
+die() { echo "frappe-installer-helper: $*" >&2; exit 2; }
+
+valid_hostname() {
+  local n="$1"
+  [[ ${#n} -le 253 ]] || return 1
+  [[ "${n}" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]] || return 1
+  [[ "${n}" != "localhost" && "${n}" != *".localhost" ]] || return 1   # those resolve already
+}
+
+cmd="${1:-}"
+case "${cmd}" in
+  hosts-add)
+    [[ $# -eq 2 ]] || die "usage: hosts-add NAME"
+    name="$2"
+    valid_hostname "${name}" || die "not a valid site name: ${name}"
+    if awk -v n="${name}" '$1 !~ /^#/ { for (i = 2; i <= NF; i++) if ($i == n) found = 1 } END { exit !found }' "${HOSTS}"; then
+      echo "already in ${HOSTS}: ${name}"
+      exit 0
+    fi
+    # Keep the file ending in a newline before appending.
+    if [[ -s "${HOSTS}" && -n "$(tail -c1 "${HOSTS}")" ]]; then echo >> "${HOSTS}"; fi
+    printf '127.0.0.1 %s\n' "${name}" >> "${HOSTS}"
+    echo "added to ${HOSTS}: 127.0.0.1 ${name}"
+    ;;
+  db-start)
+    [[ $# -eq 2 ]] || die "usage: db-start ID"
+    id="$2"
+    [[ "${id}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$ ]] || die "not a valid environment id: ${id}"
+    # Only databases the installer created for an environment.
+    [[ -f "/etc/frappe-mariadb/${id}.cnf" ]] || die "no Frappe database instance called ${id}"
+    systemctl start "frappe-db@${id}"
+    echo "started frappe-db@${id}"
+    ;;
+  nginx-reload)
+    [[ $# -eq 1 ]] || die "usage: nginx-reload"
+    nginx -t
+    systemctl reload nginx
+    echo "nginx reloaded"
+    ;;
+  version)
+    echo "${HELPER_VERSION}"
+    ;;
+  *)
+    die "unknown command '${cmd}' (allowed: hosts-add NAME, db-start ID, nginx-reload, version)"
+    ;;
+esac

@@ -98,8 +98,10 @@ jobs:
             image: ubuntu:24.04
             version: "16"
             env: local
+            # Like the bench manager page: no general sudo, only the admin helper.
             then: --path /home/frappe/frappe16 --new-site shop.local
             check_site: shop.local
+            helper_only: "1"
           - name: ubuntu-24.04 / frappe-15 → 16 upgrade
             image: ubuntu:24.04
             version: "15"
@@ -115,4 +117,5 @@ jobs:
           CHECK_APPS: ${{ matrix.check_apps }}
           NEW_SITE_CHECK: ${{ matrix.new_site_check }}
           CHECK_SITE: ${{ matrix.check_site }}
+          HELPER_ONLY: ${{ matrix.helper_only }}
         run: tests/e2e/run.sh "${{ matrix.image }}" "${{ matrix.version }}" "${{ matrix.env }}" -- ${{ matrix.args }}

@@ -4,6 +4,26 @@
 
 ### Added
 
+- **Admin helper (privilege separation):** site creation, app installs and the bench manager page
+  no longer need your sudo session. Their three root steps (`hosts-add NAME`, `db-start ID`,
+  `nginx-reload`) go through a validated, root-owned helper that one sudoers rule lets your user run
+  without a password. It is offered with consent and installed as a copy, never a link. Without it,
+  a site is still created and the page names the command to run by hand. `--non-interactive` runs
+  use `sudo -n`, so nothing ever waits for a password. This fixes "New site" on the bench manager
+  page failing with "sudo privileges are required". Unit tests are in `tests/test-privileged.sh`,
+  and a CI job creates a site with only the helper (no general sudo).
+- **Bench manager web page:** `--dashboard`, and **Bench manager** in the "Frappe found" menu.
+  - **What it shows, live:** every bench (running or stopped, its processes, ports, Node.js pin and
+    database), each site's apps and versions and database size, and a database explorer: tables
+    by module with row estimates and sizes, plus each table's columns with their DocType fields.
+    It reads structure only, never row data.
+  - **Confirmed actions with live output:** start/stop, repair, new site, install app, backup.
+  - **Only on this computer:** it listens on 127.0.0.1 and the sign-in link works once (then a
+    session cookie, HttpOnly + SameSite=Strict). The Host header is checked, POSTs must be
+    same-origin JSON, and CSP denies frames. Every input is validated, nothing runs through a shell,
+    and no database password reaches the page.
+  - Uses only Python's standard library (`lib/dashboard/`); 18 unit tests are in
+    `tests/test-dashboard.sh`.
 - **Create another site with one command:** `--new-site [NAME]`, and **New site** in the "Frappe
   found" menu. You pick the bench and type a name. The installer then takes care of the database
   (it starts the bench's own database if that's stopped), the admin login and root password,

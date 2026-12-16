@@ -246,6 +246,8 @@ existing_environment_wizard() {
       keys+=(keep)
       actions+=("New site|Another site in this bench|You type a name|DB login handled for you")
       keys+=(newsite)
+      actions+=("Bench manager|Web page: all benches|Sites, apps, DB structure|Live, with actions")
+      keys+=(dashboard)
       actions+=("Install apps|ERPNext, HR, CRM, Helpdesk…|or any app from a Git link|Into the site you pick")
       keys+=(apps)
       actions+=("Update|Latest Frappe ${ver} fixes|Backup first, then update")
@@ -292,6 +294,9 @@ existing_environment_wizard() {
       BENCH_DIR="${bench}"
       apps_manager
       exit 0
+      ;;
+    dashboard)
+      run_dashboard
       ;;
     newsite)
       BENCH_DIR="${bench}"

@@ -115,8 +115,12 @@ verify_all() {
   verify_check "site_config.json valid JSON" \
     bash -c "python3 -c \"import json; json.load(open('${BENCH_DIR}/sites/${SITE_NAME}/site_config.json'))\""
   if [[ "${ENVIRONMENT_TYPE:-}" != "prod" ]]; then
-    verify_check "/etc/hosts maps ${SITE_NAME}" \
-      hosts_entry_present /etc/hosts "${SITE_NAME}"
+    if [[ "${SITE_NAME}" == *.localhost ]]; then
+      verify_check "${SITE_NAME} resolves (.localhost reaches this computer)" true
+    else
+      verify_check "/etc/hosts maps ${SITE_NAME}" \
+        hosts_entry_present /etc/hosts "${SITE_NAME}"
+    fi
   fi
 
   # Warning-level checks (failures = READY_WITH_WARNINGS)

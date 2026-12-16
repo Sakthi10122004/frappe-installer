@@ -152,6 +152,7 @@ create-frappe [OPTIONS]        (or ./install-frappe.sh [OPTIONS])
   --branch BRANCH      Branch for the --add-app just before it
   --list-apps          List the apps you can install by name
   --new-site [NAME]    Create another site in an existing bench (see below)
+  --dashboard          Bench manager web page on this computer (see below)
   --no-fallback        Fail instead of using the shared MariaDB server when the
                        environment's own database can't be created
   --no-animation       Static output (NO_COLOR=1 also disables colors)
@@ -260,6 +261,51 @@ Database and Redis services are started if they're stopped, migrations run, and 
 check runs again. At the end each problem is reported as **Fixed** or **Still there**. Nothing is
 upgraded and no data is deleted. In scripts:
 `--non-interactive --repair --path ~/frappe16` (a broken site is then recreated without asking).
+
+## Bench Manager (web page)
+
+```bash
+npx create-frappe@latest --dashboard          # or: ./install-frappe.sh --dashboard
+```
+
+A web page on this computer that shows **every bench** the installer can find, live (refreshed
+every 3 seconds). It's also the **Bench manager** choice in the "Frappe found" menu. What it shows:
+
+- **Each bench:** running or stopped, with its processes (web, workers, Redis, socketio, watch),
+  ports, Node.js pin and database (its own instance or the system MariaDB)
+- **Each site:** its apps and versions, database size, table, DocType and user counts, plus its
+  credentials (on request)
+- **Database explorer:** every table with its module, estimated row count and size, filterable by
+  module or name. Pick a table to see its columns with their types, keys and DocType fields. It
+  reads structure only, never row data.
+- **Apps:** version, branch, source and which sites each app is installed on, with a flag on apps
+  left half set up
+
+Actions, each confirmed first, with live output in the Activity panel:
+
+- **Start / Stop** the bench
+- **Repair** (same as `--repair`)
+- **New site** (same as `--new-site`)
+- **Install app** (from the list, or a Git link and branch)
+- **Backup** of a site
+
+**Who can open it:** only this computer. It listens on `127.0.0.1` and prints a sign-in link. That
+link works **once**: it's swapped for a session cookie (HttpOnly, SameSite=Strict), and a fresh link
+is printed for another browser. Requests from other sites, other host names and cross-origin
+scripts are refused. Bench paths, site names, app names, links and branches are checked, and
+commands never go through a shell. Database passwords are never sent to the page. **Root access, kept small.** Creating a site or installing an app needs root for
+only three things: adding the site name to `/etc/hosts`, starting a stopped Frappe database, and
+reloading nginx. These go through the **admin helper**, a tiny root-owned script
+(`/usr/local/libexec/frappe-installer-helper`) that does exactly those three things and refuses
+anything else. A sudoers rule lets your user run that one file without a password. The installer
+offers to set it up the first time you start the page, and you can remove it with
+`sudo rm /usr/local/libexec/frappe-installer-helper /etc/sudoers.d/frappe-installer-helper`.
+
+Without the helper, a site is still created; the page shows the one command to run by hand, and
+names ending in `.localhost` need no hosts entry at all. Repair installs packages, so it needs real
+sudo, which is confirmed when the page starts and kept alive while it runs. Ctrl+C stops
+the page, together with any bench started from it. `--port N` picks the port (default 8790), and
+`--no-open` doesn't open a browser.
 
 ## Creating More Sites
 
@@ -413,6 +459,8 @@ Scripted maintenance of an existing bench:
 | `lib/errors.sh`, `lib/heal.sh` | Failure screens and traps; recognising known failures and retrying them |
 | `lib/os.sh`, `lib/diagnostics.sh` | OS/CPU/disk/network checks; `--check`, `--doctor`, `--list` |
 | `lib/state.sh`, `lib/lifecycle.sh` | Environment registry and resume; repair / update / upgrade of existing benches |
+| `lib/dashboard.sh`, `lib/dashboard/` | `--dashboard`: the bench manager web page (Python standard library server, `index.html`, `app.js`) |
+| `lib/newsite.sh` | `--new-site`: another site in an existing bench, end to end |
 | `lib/apps.sh` | `--apps`: the app list, Git links and branches, requirements, `bench get-app` / `install-app` |
 | `lib/repair.sh` | `--repair`: the read-only problem scan, extra bench fixes, the before/after report |
 | `lib/dependencies.sh`, `lib/python.sh`, `lib/node.sh`, `lib/wkhtmltopdf.sh` | apt packages, uv + Python, nvm + Node.js + Yarn, PDF support |

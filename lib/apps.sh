@@ -580,9 +580,9 @@ _apps_site_ready() {
     entry="$(registry_env_get "${BENCH_DIR}")"
     IFS=$'\x1f' read -r id slot w s rc rq dbp mode <<< "${entry}"
     if [[ "${mode}" == "instance" && "${id}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
-      check_sudo
       ui_info "Starting this environment's database (frappe-db@${id})"
-      "${SUDO[@]}" systemctl start "frappe-db@${id}" >> "${LOG_FILE}" 2>&1 || true
+      priv db-start "${id}" >> "${LOG_FILE}" 2>&1 || \
+        ui_warn "Starting it needs root and no sudo was available. Run: $(priv_manual_hint db-start "${id}")"
       local i
       for i in $(seq 1 30); do
         _verify_site_db_connection "${site}" && break
@@ -671,8 +671,13 @@ apps_install() {
   bench_redis_stop
 
   if [[ "${#added[@]}" -gt 0 ]] && _apps_is_production; then
-    check_sudo
-    run_step "Restarting Frappe so the new apps load" "bench restart" _apps_bench restart || true
+    if [[ "${NON_INTERACTIVE}" -ne 1 ]] || sudo -n true 2>/dev/null; then
+      check_sudo
+      run_step "Restarting Frappe so the new apps load" "bench restart" _apps_bench restart || true
+    else
+      APPS_RESTART_NEEDED=1
+      ui_warn "Restart Frappe so the new apps load (needs root): sudo supervisorctl restart all"
+    fi
   fi
 
   APPS_ADDED=("${added[@]}")

@@ -82,6 +82,18 @@ _newsite_ask_name() {
   done
 }
 
+# _newsite_db_start — start the private database and wait until it answers.
+_newsite_db_start() {
+  priv db-start "${ENV_ID}" || return 1
+  local i
+  for i in $(seq 1 60); do
+    _mariadb_cnf_works "$(db_instance_admin_cnf)" && return 0
+    sleep 1
+  done
+  echo "$(db_instance_unit) started but doesn't answer yet"
+  return 1
+}
+
 # _newsite_database — make the bench's database reachable and its admin
 # login and root password known (sets DB_MODE, ENV_ID, MARIADB_ADMIN_*, DB_HOST…).
 _newsite_database() {
@@ -91,9 +103,14 @@ _newsite_database() {
 
   if [[ "${mode}" == "instance" && "${id}" =~ ^[A-Za-z0-9_.-]+$ && "${dbp}" =~ ^[0-9]+$ ]]; then
     DB_MODE="instance"; ENV_ID="${id}"; ENV_SLOT="${slot}"; DB_INSTANCE_PORT="${dbp}"
-    if ! "${SUDO[@]}" systemctl is-active --quiet "$(db_instance_unit)"; then
-      run_step "Starting this environment's database ($(db_instance_unit))" "start db instance" \
-        _db_instance_start || { fail_fatal "$(db_instance_unit) did not start."; exit 1; }
+    # Is it running? (no root needed to ask) — if not, the admin helper starts it.
+    if ! systemctl is-active --quiet "$(db_instance_unit)" 2>/dev/null; then
+      if ! run_step "Starting this environment's database ($(db_instance_unit))" "start db instance" \
+          _newsite_db_start; then
+        fail_fatal "$(db_instance_unit) isn't running, and starting it needs root (no sudo was available)."
+        ui_line "  Start it yourself, then run this again:  $(priv_manual_hint db-start "${ENV_ID}")"
+        exit 1
+      fi
     fi
     if ! _db_instance_admin; then
       fail_fatal "Could not get an admin login for $(db_instance_unit)."
@@ -149,7 +166,8 @@ new_site_manager() {
   _newsite_ask_name
   ADMIN_PASSWORD=""
   prompt_admin_password
-  check_sudo
+  # No general sudo: the database logins are saved, and the few root steps
+  # (hosts entry, starting a stopped database, nginx) use the admin helper.
   _newsite_database
 
   cd "${BENCH_DIR}"
@@ -162,8 +180,8 @@ new_site_manager() {
       bench --site "${SITE_NAME}" enable-scheduler || true
     if run_step "Adding ${SITE_NAME} to nginx" "bench setup nginx" \
         bench setup nginx --yes --logging combined --log_format combined; then
-      "${SUDO[@]}" nginx -t >> "${LOG_FILE}" 2>&1 && "${SUDO[@]}" systemctl reload nginx >> "${LOG_FILE}" 2>&1 || \
-        ui_warn "nginx did not reload — check: sudo nginx -t"
+      priv nginx-reload >> "${LOG_FILE}" 2>&1 || \
+        ui_warn "nginx wasn't reloaded (needs root). Run: $(priv_manual_hint nginx-reload)"
     fi
   fi
   bench_redis_stop

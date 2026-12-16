@@ -18,6 +18,7 @@
 #   ./install-frappe.sh --repair               # find and fix problems in an existing install
 #   ./install-frappe.sh --apps                 # install apps (ERPNext, HR, CRM… or a Git link) into a site
 #   ./install-frappe.sh --new-site             # create another site in an existing bench
+#   ./install-frappe.sh --dashboard            # bench manager web page (all benches, sites, apps, DBs)
 #   ./install-frappe.sh --help                 # show help
 #
 # See README.md for full documentation.
@@ -55,8 +56,10 @@ source "${SCRIPT_DIR}/lib/site.sh"
 source "${SCRIPT_DIR}/lib/credentials.sh"
 source "${SCRIPT_DIR}/lib/verification.sh"
 source "${SCRIPT_DIR}/lib/repair.sh"
+source "${SCRIPT_DIR}/lib/privileged.sh"
 source "${SCRIPT_DIR}/lib/apps.sh"
 source "${SCRIPT_DIR}/lib/newsite.sh"
+source "${SCRIPT_DIR}/lib/dashboard.sh"
 source "${SCRIPT_DIR}/lib/diagnostics.sh"
 source "${SCRIPT_DIR}/lib/lifecycle.sh"
 source "${SCRIPT_DIR}/lib/production.sh"
@@ -101,6 +104,10 @@ OPTIONS:
   --branch BRANCH      Branch for the --add-app just before it. Default: the
                        branch matching the bench (version-15/16), else main.
   --list-apps          List the apps you can install by name.
+  --dashboard          Bench manager web page on this computer: every bench,
+                       its sites, apps and database structure, live; start/stop,
+                       backup, repair, new site, install app. --port N to pick
+                       the port (default 8790).
   --new-site [NAME]    Create another site in an existing bench (pick it, or
                        --path). Handles the database login, root password,
                        hosts entry and credentials; offers apps afterwards.
@@ -134,7 +141,7 @@ EOF
 }
 
 parse_args() {
-  RUN_MODE="install"  # install, check, doctor, list, apps, list-apps, new-site
+  RUN_MODE="install"  # install, check, doctor, list, apps, list-apps, new-site, dashboard
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -217,6 +224,13 @@ parse_args() {
         APPS_REQUESTED[-1]+="|${branch_value}" ;;
       --list-apps)
         RUN_MODE="list-apps"; shift ;;
+      --dashboard|--manager)
+        RUN_MODE="dashboard"; shift ;;
+      --port)
+        [[ $# -ge 2 && "$2" =~ ^[0-9]+$ && "$2" -ge 1024 && "$2" -le 65000 ]] || { echo "Error: --port needs a number between 1024 and 65000" >&2; exit 2; }
+        DASHBOARD_PORT="$2"; shift 2 ;;
+      --no-open)
+        DASHBOARD_OPEN=0; shift ;;
       --new-site)
         RUN_MODE="new-site"; NEW_SITE_ASKED=1; shift
         if [[ $# -gt 0 && "$1" != -* ]]; then SITE_NAME="$1"; shift; fi ;;
@@ -456,6 +470,9 @@ export YARN_NETWORK_TIMEOUT="${YARN_NETWORK_TIMEOUT:-300000}"
 main() {
   clear_npm_environment
   parse_args "$@"
+  # --non-interactive: sudo must never wait for a password nobody can type
+  # (e.g. a run started from the bench manager page).
+  if [[ "${NON_INTERACTIVE}" -eq 1 ]]; then SUDO=(sudo -n); fi
 
   # Install traps
   install_traps
@@ -467,6 +484,7 @@ main() {
     list-apps) run_list_apps ;;
     apps)    run_apps ;;
     new-site) run_new_site ;;
+    dashboard) run_dashboard ;;
     install)
       ui_banner
       log_init

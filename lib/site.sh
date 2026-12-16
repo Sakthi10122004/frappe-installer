@@ -356,12 +356,23 @@ configure_hosts_file() {
     ui_skip "/etc/hosts entry (production uses real DNS for ${SITE_NAME})"
     return 0
   fi
+  if [[ "${SITE_NAME}" == *.localhost ]]; then
+    ui_skip "/etc/hosts entry (names ending in .localhost reach this computer by themselves)"
+    return 0
+  fi
   if hosts_entry_present "/etc/hosts" "${SITE_NAME}"; then
     ui_skip "/etc/hosts entry for ${SITE_NAME}"
     return 0
   fi
-  echo "127.0.0.1 ${SITE_NAME}" | "${SUDO[@]}" tee -a /etc/hosts >/dev/null
-  ui_ok "Added 127.0.0.1 ${SITE_NAME} to /etc/hosts"
+  # Through the admin helper: no general sudo needed (lib/privileged.sh).
+  if priv hosts-add "${SITE_NAME}" >> "${LOG_FILE}" 2>&1; then
+    ui_ok "Added 127.0.0.1 ${SITE_NAME} to /etc/hosts"
+  else
+    HOSTS_ENTRY_MISSING=1
+    ui_warn "${SITE_NAME} isn't in /etc/hosts yet (that needs root, and no sudo was available)."
+    ui_line "  ${C_DIM}Add it yourself:  $(priv_manual_hint hosts-add "${SITE_NAME}")${C_RESET}"
+    ui_line "  ${C_DIM}(or open http://127.0.0.1:${WEB_PORT:-8000} after 'bench use ${SITE_NAME}'; names ending in .localhost need no entry)${C_RESET}"
+  fi
 }
 
 # ---- Set default site -------------------------------------------------------
