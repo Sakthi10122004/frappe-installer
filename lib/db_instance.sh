@@ -42,6 +42,8 @@ db_instance_setup() {
   run_step "Starting $(db_instance_unit) (127.0.0.1:${DB_INSTANCE_PORT})" "start db instance" \
     _db_instance_start || return 1
   _db_instance_admin || return 1
+  mariadb_root_password_ensure "${ENV_ID}'s own database" "${INSTALLER_HOME}/envs/${ENV_ID}/db-root.cnf" \
+    127.0.0.1 "${DB_INSTANCE_PORT}" "${SUDO[@]}" mariadb --socket="$(db_instance_socket)" -u root
 
   _use_admin_cnf "$(db_instance_admin_cnf)"
   update_state "mariadb_ready" "true"

@@ -110,7 +110,24 @@ Password:
   ${admin_display}
 
 ------------------------------------------------------------
-MARIADB ADMIN
+MARIADB ROOT  (what 'bench new-site NAME' asks for)
+------------------------------------------------------------
+
+Username:
+  root
+
+Password:
+  ${MARIADB_ROOT_PASSWORD:-(not known to the installer — root had a password of its own; or use the admin login below with --db-root-username)}
+
+New site:
+  cd ${BENCH_DIR} && bench new-site NEW_SITE_NAME
+  (enter the root password above when asked for the MySQL root password)
+
+Console:
+  mariadb -u root -p${DB_INSTANCE_PORT:+ -h 127.0.0.1 -P ${DB_INSTANCE_PORT}}    (or: ${MARIADB_ROOT_CNF:+mariadb --defaults-extra-file=${MARIADB_ROOT_CNF}})
+
+------------------------------------------------------------
+MARIADB ADMIN  (the installer's own account; bench used it to create the site)
 ------------------------------------------------------------
 
 Server:

@@ -1174,10 +1174,15 @@ ui_failure_banner() {
   local w line first
   w="$(_ui_box_width)"
 
-  lines=("" "${C_BOLD}${C_RED}✘  INSTALLATION FAILED${C_RESET}" "")
+  local title="INSTALLATION FAILED"
+  [[ "${APPS_RUNNING:-0}" -eq 1 ]] && title="${TASK_FAIL_TITLE:-APP INSTALLATION FAILED}"
+  lines=("" "${C_BOLD}${C_RED}✘  ${title}${C_RESET}" "")
 
   lines+=("${C_BOLD}WHERE${C_RESET}")
-  if [[ -n "${stage}" && "${CURRENT_STAGE_NUM}" -gt 0 ]]; then
+  if [[ "${APPS_RUNNING:-0}" -eq 1 ]]; then
+    lines+=("  ${C_DIM}Bench   ${C_RESET}${C_BOLD}$(ui_short_path "${BENCH_DIR}")${C_RESET}")
+    [[ -n "${SITE_NAME:-}" ]] && lines+=("  ${C_DIM}Site    ${C_RESET}${SITE_NAME}")
+  elif [[ -n "${stage}" && "${CURRENT_STAGE_NUM}" -gt 0 ]]; then
     lines+=("  ${C_DIM}Stage   ${C_RESET}${C_BOLD}${stage}${C_RESET} ${C_DIM}(step ${CURRENT_STAGE_NUM} of ${TOTAL_STAGES})${C_RESET}")
     lines+=("  ${C_DIM}Progress${C_RESET} $(_ui_progress_line)")
   else
@@ -1209,8 +1214,13 @@ ui_failure_banner() {
     done
   fi
 
-  lines+=("" "${C_GREEN}✔${C_RESET} Nothing was rolled back or deleted"
-          "${C_CYAN}↻${C_RESET} Then re-run ${C_BOLD}${INSTALLER_RERUN}${C_RESET} ${C_DIM}— it continues from this step${C_RESET}" "")
+  if [[ "${APPS_RUNNING:-0}" -eq 1 ]]; then
+    lines+=("" "${C_GREEN}✔${C_RESET} Nothing was rolled back or deleted${APPS_BACKUP:+ · the site was backed up first}"
+            "${C_CYAN}↻${C_RESET} Then re-run ${C_BOLD}${INSTALLER_RERUN} ${TASK_RERUN:---apps}${C_RESET} ${C_DIM}— finished parts aren't done again${C_RESET}" "")
+  else
+    lines+=("" "${C_GREEN}✔${C_RESET} Nothing was rolled back or deleted"
+            "${C_CYAN}↻${C_RESET} Then re-run ${C_BOLD}${INSTALLER_RERUN}${C_RESET} ${C_DIM}— it continues from this step${C_RESET}" "")
+  fi
   ui_blank
   ui_box "${C_RED}" "${lines[@]}"
 }

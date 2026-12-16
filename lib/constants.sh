@@ -32,6 +32,7 @@ INSTALLER_CACHE_DIR="${INSTALLER_HOME}/cache"
 # Local server: the admin account the installer uses for `bench new-site`.
 # External server: written by `--doctor --component mariadb` → fallback [1].
 MARIADB_ADMIN_CNF="${INSTALLER_HOME}/mariadb-admin.cnf"
+MARIADB_ROOT_CNF_SHARED="${INSTALLER_HOME}/mariadb-root.cnf"   # root of the system MariaDB
 MARIADB_EXTERNAL_CNF="${INSTALLER_HOME}/mariadb-external.cnf"
 MARIADB_INSTALLER_ADMIN_USER="frappe_installer_admin"
 

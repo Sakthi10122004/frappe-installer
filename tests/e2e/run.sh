@@ -136,6 +136,49 @@ if [[ "${rc}" -eq 0 && -n "${THEN:-}" ]]; then
   echo "==> Second run exit code: ${rc} after $(( $(date +%s) - start ))s"
 fi
 
+# NEW_SITE_CHECK=1: the usual Frappe way must work — `bench new-site NAME`
+# with only the MariaDB root password (the one the installer set and saved),
+# no --db-host/--db-root-username. And root's `sudo mariadb` login must still
+# work next to the password.
+if [[ "${rc}" -eq 0 && "${NEW_SITE_CHECK:-0}" == "1" ]]; then
+  echo "==> Creating a second site the usual way: bench new-site check.local (root password only)"
+  # shellcheck disable=SC2016  # expanded inside the container
+  if ! docker exec -u frappe -w "/home/frappe/frappe${version}/frappe-bench" -e TERM=dumb "${name}" bash -c '
+      set -e
+      export PATH="$HOME/.local/bin:$PATH"
+      cnf="$(ls ~/.frappe-installer/envs/*/db-root.cnf ~/.frappe-installer/mariadb-root.cnf 2>/dev/null | head -n1)"
+      [ -n "${cnf}" ] || { echo "no saved root password"; exit 1; }
+      pw="$(sed -n "s/^password=\"\(.*\)\"$/\1/p" "${cnf}")"
+      ./with-node bench new-site check.local --db-root-password "${pw}" --admin-password check-admin-123
+      ./with-node bench --site check.local list-apps
+      grep -h "check.local" credentials/*.txt >/dev/null || true
+      grep -q "MARIADB ROOT" credentials/*.txt'; then
+    echo "==> FAIL: bench new-site with the root password did not work"
+    rc=1
+  fi
+  if ! docker exec "${name}" bash -c 'for s in /run/frappe-mariadb/*/mysqld.sock /run/mysqld/mysqld.sock; do [ -S "$s" ] && mariadb --socket="$s" -u root -e "SELECT 1" >/dev/null && exit 0; done; exit 1'; then
+    echo "==> FAIL: root lost its sudo (socket) login"
+    rc=1
+  fi
+fi
+
+# CHECK_SITE=shop.local: a site the second run (--new-site) created must work,
+# and its credentials file must hold the root password.
+if [[ "${rc}" -eq 0 && -n "${CHECK_SITE:-}" ]]; then
+  echo "==> Checking the new site ${CHECK_SITE}"
+  # shellcheck disable=SC2016  # expanded inside the container
+  if ! docker exec -u frappe -w "/home/frappe/frappe${version}/frappe-bench" -e SITE="${CHECK_SITE}" "${name}" bash -c '
+      set -e
+      export PATH="$HOME/.local/bin:$PATH"
+      ./with-node bench --site "${SITE}" list-apps
+      grep -q "^MARIADB ROOT" "credentials/${SITE}.txt"
+      grep -A4 "^MARIADB ROOT" "credentials/${SITE}.txt" | grep -v "not known" | grep -q "Password:"
+      getent hosts "${SITE}" >/dev/null'; then
+    echo "==> FAIL: the new site ${CHECK_SITE} isn't working"
+    rc=1
+  fi
+fi
+
 # CHECK_APPS="erpnext hrms": after the runs, these apps must be installed on
 # the bench's default site (the --apps / --add-app test).
 if [[ "${rc}" -eq 0 && -n "${CHECK_APPS:-}" ]]; then

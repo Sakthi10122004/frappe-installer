@@ -244,6 +244,8 @@ existing_environment_wizard() {
         actions+=("Check & repair|No problems found|Re-checks everything|Nothing gets upgraded")
       fi
       keys+=(keep)
+      actions+=("New site|Another site in this bench|You type a name|DB login handled for you")
+      keys+=(newsite)
       actions+=("Install apps|ERPNext, HR, CRM, Helpdesk…|or any app from a Git link|Into the site you pick")
       keys+=(apps)
       actions+=("Update|Latest Frappe ${ver} fixes|Backup first, then update")
@@ -289,6 +291,12 @@ existing_environment_wizard() {
     apps)
       BENCH_DIR="${bench}"
       apps_manager
+      exit 0
+      ;;
+    newsite)
+      BENCH_DIR="${bench}"
+      SITE_NAME=""
+      new_site_manager
       exit 0
       ;;
     downgrade)
@@ -340,8 +348,10 @@ choose_alongside_path() {
 
 backup_all_sites() {
   [[ -n "$(bench_site_names "${BENCH_DIR}")" ]] || return 0
+  # Explicit returns: also called where bash doesn't stop on errors itself
+  # (e.g. from the apps installer, inside `… || exit 1`).
   run_step "Backing up every site (database + files)" "bench backup" \
-    bench --site all backup --with-files
+    bench --site all backup --with-files || return 1
   ui_ok "Backups saved in $(ui_short_path "${BENCH_DIR}")/sites/<site>/private/backups"
 }
 
@@ -354,7 +364,7 @@ _bench_env() {
 # update_bench — latest fixes within the same major version.
 update_bench() {
   _bench_env
-  backup_all_sites
+  backup_all_sites || return 1
   # Frappe raises its minimum Python within a major version (15.x went from
   # >=3.10 to >=3.11). `bench update` would then fail to install the new
   # code into an env on the old Python: move the env first. bench keeps the
@@ -363,13 +373,17 @@ update_bench() {
     local python_path
     python_path="$(uv python find "${FRAPPE_CONFIG[python]}")"
     run_step "Moving the Python environment to Python ${FRAPPE_CONFIG[python]} (needed by current Frappe ${SELECTED_FRAPPE_VERSION})" \
-      "bench migrate-env" bench migrate-env "${python_path}"
+      "bench migrate-env" bench migrate-env "${python_path}" || return 1
   fi
   bench_redis_start
   # --no-backup: the backup above already covered it. A failure here is
   # usually local, uncommitted changes in an app — bench names the app.
-  run_step "Updating Frappe ${SELECTED_FRAPPE_VERSION} (pull, requirements, migrate, build)" "bench update" \
-    bench update --no-backup
+  if ! run_step "Updating Frappe ${SELECTED_FRAPPE_VERSION} (pull, requirements, migrate, build)" "bench update" \
+      bench update --no-backup; then
+    bench_redis_stop
+    fail_fatal "bench update failed — usually local changes in an app (the log names it). The backups above are in each site's private/backups."
+    return 1
+  fi
   bench_redis_stop
   ui_ok "Frappe ${SELECTED_FRAPPE_VERSION} is up to date"
 }

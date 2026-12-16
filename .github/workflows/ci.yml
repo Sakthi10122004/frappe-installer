@@ -45,10 +45,13 @@ jobs:
             image: debian:12
             version: "15"
             env: local
+            new_site_check: "1"
           - name: ubuntu-24.04 / frappe-16 / local
             image: ubuntu:24.04
             version: "16"
             env: local
+            # Then the usual `bench new-site NAME` with the root password only.
+            new_site_check: "1"
           - name: debian-13 / frappe-16 / local
             image: debian:13
             version: "16"
@@ -91,6 +94,12 @@ jobs:
             # pasted Git link with an explicit branch.
             then: --path /home/frappe/frappe16 --add-app hrms --add-app https://github.com/frappe/crm --branch version-16
             check_apps: erpnext hrms crm
+          - name: ubuntu-24.04 / frappe-16 / create another site (--new-site)
+            image: ubuntu:24.04
+            version: "16"
+            env: local
+            then: --path /home/frappe/frappe16 --new-site shop.local
+            check_site: shop.local
           - name: ubuntu-24.04 / frappe-15 → 16 upgrade
             image: ubuntu:24.04
             version: "15"
@@ -104,4 +113,6 @@ jobs:
           BREAK: ${{ matrix.break }}
           VIA_NPM: ${{ matrix.via_npm }}
           CHECK_APPS: ${{ matrix.check_apps }}
+          NEW_SITE_CHECK: ${{ matrix.new_site_check }}
+          CHECK_SITE: ${{ matrix.check_site }}
         run: tests/e2e/run.sh "${{ matrix.image }}" "${{ matrix.version }}" "${{ matrix.env }}" -- ${{ matrix.args }}

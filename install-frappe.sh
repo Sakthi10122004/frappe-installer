@@ -17,6 +17,7 @@
 #   ./install-frappe.sh --list                 # list environments
 #   ./install-frappe.sh --repair               # find and fix problems in an existing install
 #   ./install-frappe.sh --apps                 # install apps (ERPNext, HR, CRM… or a Git link) into a site
+#   ./install-frappe.sh --new-site             # create another site in an existing bench
 #   ./install-frappe.sh --help                 # show help
 #
 # See README.md for full documentation.
@@ -55,6 +56,7 @@ source "${SCRIPT_DIR}/lib/credentials.sh"
 source "${SCRIPT_DIR}/lib/verification.sh"
 source "${SCRIPT_DIR}/lib/repair.sh"
 source "${SCRIPT_DIR}/lib/apps.sh"
+source "${SCRIPT_DIR}/lib/newsite.sh"
 source "${SCRIPT_DIR}/lib/diagnostics.sh"
 source "${SCRIPT_DIR}/lib/lifecycle.sh"
 source "${SCRIPT_DIR}/lib/production.sh"
@@ -99,6 +101,9 @@ OPTIONS:
   --branch BRANCH      Branch for the --add-app just before it. Default: the
                        branch matching the bench (version-15/16), else main.
   --list-apps          List the apps you can install by name.
+  --new-site [NAME]    Create another site in an existing bench (pick it, or
+                       --path). Handles the database login, root password,
+                       hosts entry and credentials; offers apps afterwards.
   --non-interactive    Never prompt. Fail instead of asking.
   --no-animation       Plain, static output (also: FRAPPE_INSTALLER_NO_ANIMATION=1;
                        NO_COLOR=1 turns off colors too).
@@ -119,6 +124,7 @@ EXAMPLES:
   ${INSTALLER_RERUN} --non-interactive --env local --path ~/frappe15 --action upgrade --version 16
   ${INSTALLER_RERUN} --repair --path ~/frappe16
   ${INSTALLER_RERUN} --apps
+  ${INSTALLER_RERUN} --new-site shop.local --path ~/frappe16
   ${INSTALLER_RERUN} --non-interactive --path ~/frappe16 --site erp.local --add-app erpnext --add-app hrms
   ${INSTALLER_RERUN} --path ~/frappe15 --add-app https://github.com/owner/my_app --branch develop
 
@@ -128,7 +134,7 @@ EOF
 }
 
 parse_args() {
-  RUN_MODE="install"  # install, check, doctor, list, apps, list-apps
+  RUN_MODE="install"  # install, check, doctor, list, apps, list-apps, new-site
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -211,6 +217,11 @@ parse_args() {
         APPS_REQUESTED[-1]+="|${branch_value}" ;;
       --list-apps)
         RUN_MODE="list-apps"; shift ;;
+      --new-site)
+        RUN_MODE="new-site"; NEW_SITE_ASKED=1; shift
+        if [[ $# -gt 0 && "$1" != -* ]]; then SITE_NAME="$1"; shift; fi ;;
+      --new-site=*)
+        RUN_MODE="new-site"; NEW_SITE_ASKED=1; SITE_NAME="${1#*=}"; shift ;;
       --dry-run)
         # Announced in early versions, never implemented.
         echo "Error: --dry-run is not available. Use --check for a system check that changes nothing." >&2
@@ -256,6 +267,10 @@ parse_args() {
     esac
   fi
 
+  if [[ "${NEW_SITE_ASKED:-0}" -eq 1 && ( -n "${CLI_ACTION}" || "${#APPS_REQUESTED[@]}" -gt 0 || "${RUN_MODE}" != "new-site" ) ]]; then
+    echo "Error: --new-site can't be combined with --repair/--action/--add-app; it offers apps after creating the site" >&2
+    exit 2
+  fi
   if [[ "${RUN_MODE}" == "apps" && -n "${CLI_ACTION}" ]]; then
     echo "Error: --apps/--add-app can't be combined with --repair/--action; run them one after the other" >&2
     exit 2
@@ -346,6 +361,10 @@ main_install() {
   if [[ "${DB_MODE}" != "instance" ]]; then
     configure_mariadb            # shared server (older benches, or the fallback)
     detect_mariadb_admin_auth
+    if ! mariadb_is_external; then
+      mariadb_root_password_ensure "this machine's MariaDB server" "${MARIADB_ROOT_CNF_SHARED}" "" "" \
+        "${SUDO[@]}" mariadb -u root
+    fi
   fi
 
   # ---- Stage 6: Redis ------------------------------------------------------
@@ -447,6 +466,7 @@ main() {
     list)    run_list ;;
     list-apps) run_list_apps ;;
     apps)    run_apps ;;
+    new-site) run_new_site ;;
     install)
       ui_banner
       log_init

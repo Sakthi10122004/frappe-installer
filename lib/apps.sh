@@ -243,6 +243,91 @@ apps_spec_source() {
   fi
 }
 
+# ---- Which Frappe an app needs ------------------------------------------------------
+# Apps declare it in pyproject.toml ([tool.bench.frappe-dependencies] frappe =
+# ">=16.60.0,<17.0.0"). bench only warns when the bench's Frappe is too old
+# and goes on — and the app's build or install then fails half-way. So it is
+# checked before anything is downloaded.
+
+# apps_bench_frappe_version BENCH — e.g. 16.33.0 (empty if unknown).
+apps_bench_frappe_version() {
+  sed -n 's/^__version__ = ["'"'"']\([^"'"'"']*\)["'"'"'].*/\1/p' "$1/apps/frappe/frappe/__init__.py" 2>/dev/null | head -n1
+}
+
+# apps_pyproject_frappe_req FILE — the frappe requirement in a pyproject.toml.
+apps_pyproject_frappe_req() {
+  awk '
+    /^\[/ { on = ($0 ~ /^\[tool\.bench\.frappe-dependencies\]/) ; next }
+    on && $1 == "frappe" { sub(/^[^=]*=[ \t]*/, ""); gsub(/["'"'"' \t]/, ""); print; exit }' "$1" 2>/dev/null || true
+}
+
+# apps_remote_frappe_req URL BRANCH — the requirement of a GitHub app's
+# branch, read from GitHub without downloading the app. Empty when unknown
+# (another Git host, no pyproject.toml, no network): then bench's own check
+# is all there is.
+apps_remote_frappe_req() {
+  local url="$1" branch="$2" path tmp req=""
+  [[ "${url}" =~ ^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$ ]] || return 0
+  path="${BASH_REMATCH[1]}/${BASH_REMATCH[2]%.git}"
+  tmp="$(mktemp)"
+  if curl -fsSL --max-time 20 -o "${tmp}" \
+      "https://raw.githubusercontent.com/${path}/refs/heads/${branch}/pyproject.toml" 2>/dev/null; then
+    req="$(apps_pyproject_frappe_req "${tmp}")"
+  fi
+  rm -f "${tmp}"
+  echo "${req}"
+}
+
+# apps_frappe_satisfies VERSION SPEC — VERSION meets SPEC (">=16.60.0,<17.0.0",
+# "~=15.0", ">=15.0.0-dev"). Unknown or unparsable → yes (don't block on a guess).
+apps_frappe_satisfies() {
+  [[ -n "$1" && -n "$2" ]] || return 0
+  python3 - "$1" "$2" <<'PYEOF'
+import re, sys
+def parse(v):
+    v = v.strip()
+    core = re.split(r"[-+]", v)[0]
+    nums = [int(x) for x in re.findall(r"\d+", core)][:3]
+    if not nums:
+        raise ValueError(v)
+    nums += [0] * (3 - len(nums))
+    # A -dev / pre-release comes before the release itself.
+    return (tuple(nums), 0 if re.search(r"dev|alpha|beta|rc|-", v) else 1)
+try:
+    have = parse(sys.argv[1])
+    for part in sys.argv[2].split(","):
+        part = part.strip()
+        if not part:
+            continue
+        m = re.match(r"(>=|<=|==|!=|~=|>|<)?\s*(.+)", part)
+        op, want = m.group(1) or "==", parse(m.group(2))
+        ok = {">=": have >= want, "<=": have <= want, ">": have > want, "<": have < want,
+              "==": have[0] == want[0], "!=": have[0] != want[0]}.get(op)
+        if op == "~=":
+            n = want[0]
+            ok = have >= want and have[0][0] == n[0] and (have[0][1] == n[1] if m.group(2).count(".") >= 2 else True)
+        if not ok:
+            sys.exit(1)
+except Exception:
+    sys.exit(0)
+PYEOF
+}
+
+# ---- Apps left half set up ------------------------------------------------------------
+# When bench get-app fails after cloning (packages or the asset build), the
+# app's folder stays and may already be in sites/apps.txt. It is remembered
+# here, so the next run finishes it instead of taking it for ready.
+
+_apps_pending_file() { echo "${BENCH_DIR}/.installer-apps-pending"; }
+_apps_pending_has() { grep -xF -- "$1" "$(_apps_pending_file)" >/dev/null 2>&1; }
+_apps_pending_add() { _apps_pending_has "$1" || printf '%s\n' "$1" >> "$(_apps_pending_file)"; }
+_apps_pending_remove() {
+  local f; f="$(_apps_pending_file)"
+  [[ -f "${f}" ]] || return 0
+  grep -vxF -- "$1" "${f}" > "${f}.tmp" 2>/dev/null || true
+  if [[ -s "${f}.tmp" ]]; then mv -f "${f}.tmp" "${f}"; else rm -f "${f}" "${f}.tmp"; fi
+}
+
 # ---- The bench's apps -------------------------------------------------------------
 
 # apps_bench_app_for_url BENCH URL — the bench app cloned from URL's repository.
@@ -328,11 +413,22 @@ _apps_fetch() {
     local -a before=() after=()
     local d
     for d in apps/*/; do before+=("$(basename "${d}")"); done
-    if ! run_step "Downloading ${guess:-the app} ($(apps_mask_url "${url}"), branch ${branch})" "bench get-app" \
+    if ! run_step "Downloading and setting up ${guess:-the app} ($(apps_mask_url "${url}"), branch ${branch})" "bench get-app" \
         _apps_get_app "${url}" "${branch}" "${before[@]}"; then
-      fail_fatal "Could not download ${guess:-the app} from $(apps_mask_url "${url}") (branch ${branch})."
-      ui_line "  ${C_DIM}Common causes: the branch doesn't support Frappe ${SELECTED_FRAPPE_VERSION},"
-      ui_line "  a private repository (use its SSH link and a key added to your Git host), or no network.${C_RESET}"
+      # Did the clone itself work? Then the app is in the bench, half set up.
+      local left=""
+      for d in apps/*/; do
+        d="$(basename "${d}")"
+        _apps_in "${d}" "${before[@]}" || left="${d}"
+      done
+      if [[ -n "${left}" ]]; then
+        _apps_pending_add "${left}"
+        _apps_explain_setup_failure "${left}" "bench get-app"
+      else
+        fail_fatal "Could not download ${guess:-the app} from $(apps_mask_url "${url}") (branch ${branch})."
+        ui_line "  ${C_DIM}Check the link and branch. A private repository needs its SSH link and a key"
+        ui_line "  added to your Git host. Or the network dropped — running this again usually works.${C_RESET}"
+      fi
       return 1
     fi
     for d in apps/*/; do
@@ -400,6 +496,23 @@ _apps_get_app() {
   _apps_bench get-app --branch "${branch}" "${url}"
 }
 
+# _apps_explain_setup_failure APP STEP — the app is downloaded but setting it
+# up failed: say what the log shows, and how to go on.
+_apps_explain_setup_failure() {
+  local app="$1" step="$2" section="" need=""
+  section="$(_failed_step_log "${step}" 2>/dev/null || true)"
+  need="$(printf '%s\n' "${section}" | sed -n "s/.*does not satisfy required version '\([^']*\)'.*/\1/p" | head -n1)"
+  if [[ -n "${need}" ]]; then
+    fail_fatal "${app} needs Frappe ${need}, but this bench has Frappe $(apps_bench_frappe_version "${BENCH_DIR}"). Its build failed."
+    ui_line "  Update this bench's Frappe, then add the app again:"
+    ui_line "    ${INSTALLER_RERUN} --action update --path $(ui_short_path "$(dirname "${BENCH_DIR}")")"
+    ui_line "    ${INSTALLER_RERUN} --apps"
+  else
+    fail_fatal "${app} was downloaded, but setting it up failed (installing its packages or building its assets)."
+    ui_line "  ${C_DIM}The log shows bench's error. Running this again finishes ${app} instead of downloading it again.${C_RESET}"
+  fi
+}
+
 # _apps_bench_has APP — APP is fully set up in the bench: listed in
 # sites/apps.txt and importable from the bench's Python environment.
 _apps_bench_has() {
@@ -413,18 +526,23 @@ _apps_bench_has() {
 # (cloned, but its Python/JS packages never installed).
 _apps_ensure_ready() {
   local app="$1" origin="${2:-}"
-  if _apps_bench_has "${app}"; then
+  if _apps_bench_has "${app}" && ! _apps_pending_has "${app}"; then
     ui_skip "${app} is already in this bench${origin:+ (from $(apps_mask_url "${origin}"))}"
     return 0
   fi
   ui_info "${app} was downloaded before but never finished setting up — finishing it"
+  _apps_pending_add "${app}"
   if ! run_step "Installing ${app}'s packages" "bench setup requirements ${app}" \
       _apps_bench setup requirements "${app}"; then
     fail_fatal "Could not install ${app}'s packages."
     return 1
   fi
   grep -xF -- "${app}" sites/apps.txt >/dev/null 2>&1 || printf '%s\n' "${app}" >> sites/apps.txt
-  run_step "Building ${app}'s assets" "bench build --app ${app}" _apps_bench build --app "${app}" || true
+  if ! run_step "Building ${app}'s assets" "bench build --app ${app}" _apps_bench build --app "${app}"; then
+    _apps_explain_setup_failure "${app}" "bench build --app ${app}"
+    return 1
+  fi
+  _apps_pending_remove "${app}"
   APPS_FETCHED+=("${app}")
 }
 
@@ -502,6 +620,11 @@ apps_install() {
   nvm_load
 
   _apps_site_ready "${site}" || return 1
+  if [[ "${APPS_UPDATE_FIRST:-0}" -eq 1 ]]; then
+    update_bench || return 1
+    ui_ok "Frappe on this bench: $(apps_bench_frappe_version "${BENCH_DIR}")"
+    cd "${BENCH_DIR}"
+  fi
   bench_redis_start
 
   APPS_ORDER=(); APPS_FETCHED=()
@@ -661,6 +784,10 @@ _apps_ask_custom() {
 
 # apps_manager — pick site and apps, then install them (BENCH_DIR set).
 apps_manager() {
+  APPS_RUNNING=1                 # the failure screen speaks about apps, not install stages
+  TASK_FAIL_TITLE="APP INSTALLATION FAILED"
+  TASK_RERUN="--apps"
+  CURRENT_STAGE="Installing apps"
   SELECTED_FRAPPE_VERSION="$(detect_bench_frappe_version "${BENCH_DIR}")"
   case "${SELECTED_FRAPPE_VERSION}" in
     15|16) _apply_version_config "${SELECTED_FRAPPE_VERSION}" ;;
@@ -711,6 +838,7 @@ apps_manager() {
     ui_warn "A custom app runs its own code on this machine and inside your site. Install only apps you trust."
   fi
   _apps_disk_ok
+  _apps_check_frappe_version "${items[@]}"
   if ! ui_confirm "Install now?" 0; then
     user_cancel "You chose not to install the apps."
   fi
@@ -734,6 +862,49 @@ apps_manager() {
   fi
   ui_blank
   ui_box "${C_GREEN}" "${lines[@]}"
+}
+
+# _apps_check_frappe_version ITEM… — do the chosen apps (and the catalog apps
+# they need) support the bench's Frappe? If not, offer to update Frappe first.
+APPS_UPDATE_FIRST=0
+_apps_check_frappe_version() {
+  local have it u b g req n
+  have="$(apps_bench_frappe_version "${BENCH_DIR}")"
+  [[ -n "${have}" ]] || return 0
+  local -a checks=() too_old=()
+  for it in "$@"; do
+    IFS='|' read -r u b g <<< "${it}"
+    checks+=("${g}|${u}|${b}")
+    for n in $(apps_catalog_field "${g}" needs 2>/dev/null || true); do
+      checks+=("${n}|https://github.com/$(apps_catalog_field "${n}" repo)|${b}")
+    done
+  done
+  spinner_start "Checking which Frappe version the apps need"
+  for it in "${checks[@]}"; do
+    IFS='|' read -r g u b <<< "${it}"
+    req="$(apps_remote_frappe_req "${u}" "${b}")"
+    if [[ -n "${req}" ]] && ! apps_frappe_satisfies "${have}" "${req}"; then
+      _apps_in "${g} needs Frappe ${req}" "${too_old[@]}" || too_old+=("${g} needs Frappe ${req}")
+    fi
+  done
+  spinner_stop ok "Frappe on this bench: ${have}"
+  [[ "${#too_old[@]}" -gt 0 ]] || return 0
+
+  ui_blank
+  ui_warn "This bench's Frappe (${have}) is too old for:"
+  for it in "${too_old[@]}"; do ui_line "    ${C_YELLOW}•${C_RESET} ${it}"; done
+  ui_line "  ${C_DIM}Installing anyway would fail part-way. Updating first backs up every site, then runs${C_RESET}"
+  ui_line "  ${C_DIM}'bench update': Frappe and the bench's other apps get their latest ${SELECTED_FRAPPE_VERSION}.x fixes and every site is migrated.${C_RESET}"
+  if [[ "${NON_INTERACTIVE}" -eq 1 ]]; then
+    fail_fatal "The bench's Frappe ${have} is too old for the chosen apps."
+    ui_line "  Update it first: ${INSTALLER_RERUN} --non-interactive --action update --path $(ui_short_path "$(dirname "${BENCH_DIR}")")"
+    exit 1
+  fi
+  if ui_confirm "Update this bench's Frappe first, then install the apps?" 0; then
+    APPS_UPDATE_FIRST=1
+  else
+    user_cancel "You chose not to update Frappe; the apps need a newer Frappe than this bench has."
+  fi
 }
 
 # _apps_items_from_cli — items[] from --add-app (and --branch).
@@ -850,39 +1021,7 @@ run_apps() {
   ui_blank
   discover_environments
 
-  local bench=""
-  if [[ -n "${INSTALL_PATH}" ]]; then
-    bench="${INSTALL_PATH%/}/${BENCH_SUBDIR}"
-    # --path may be the bench itself.
-    if ! is_valid_bench_dir "${bench}" && is_valid_bench_dir "${INSTALL_PATH%/}"; then
-      bench="${INSTALL_PATH%/}"
-    fi
-  elif [[ "${#DISCOVERED_BENCHES[@]}" -eq 1 ]]; then
-    bench="${DISCOVERED_BENCHES[0]}"
-  elif [[ "${#DISCOVERED_BENCHES[@]}" -gt 1 && "${NON_INTERACTIVE}" -ne 1 ]]; then
-    local -a cards=() b
-    for b in "${DISCOVERED_BENCHES[@]}"; do
-      cards+=("Frappe $(detect_bench_frappe_version "${b}")|$(ui_short_path "${b}")|Sites: $(bench_site_names "${b}")")
-    done
-    cards+=("Exit")
-    local pick
-    pick="$(ui_select "Install apps into which Frappe bench?" 1 "${cards[@]}")"
-    if [[ "${pick}" -eq "${#cards[@]}" ]]; then
-      user_cancel "You chose Exit when picking the bench for the apps."
-    fi
-    bench="${DISCOVERED_BENCHES[pick-1]}"
-  elif [[ "${#DISCOVERED_BENCHES[@]}" -eq 0 ]]; then
-    fail_fatal "No Frappe bench found on this machine. Install Frappe first: ${INSTALLER_RERUN}"
-    exit 2
-  else
-    fail_fatal "Several benches found: say which one with --path, e.g. --path ~/frappe16"
-    exit 2
-  fi
-  if ! is_valid_bench_dir "${bench}"; then
-    fail_fatal "No bench found at ${bench}"
-    exit 2
-  fi
-  BENCH_DIR="${bench}"
+  pick_existing_bench "Install apps into which Frappe bench?"
   apps_manager
   exit 0
 }

@@ -189,6 +189,98 @@ echo "== an app downloaded half-way is finished, not skipped =="
 assert_eq "packages installed and assets built" "calls=setup requirements halfway build --app halfway" "$(grep ^calls= "${TMP}/out3")"
 assert_eq "added to sites/apps.txt" "listed=1" "$(grep ^listed= "${TMP}/out3")"
 
+echo "== which Frappe an app needs =="
+sat() { if apps_frappe_satisfies "$1" "$2"; then echo yes; else echo no; fi; }
+assert_eq "16.33.0 vs >=16.60.0,<17.0.0 (the reported case)" "no"  "$(sat 16.33.0 '>=16.60.0,<17.0.0')"
+assert_eq "16.65.0 vs >=16.60.0,<17.0.0"                     "yes" "$(sat 16.65.0 '>=16.60.0,<17.0.0')"
+assert_eq "17.0.0 vs <17.0.0"                                "no"  "$(sat 17.0.0 '>=16.60.0,<17.0.0')"
+assert_eq "16.0.0 vs >=15.0.0-dev,<=17.0.0-dev"              "yes" "$(sat 16.0.0 '>=15.0.0-dev,<=17.0.0-dev')"
+assert_eq "17.0.0 vs <=17.0.0-dev (dev comes before)"        "no"  "$(sat 17.0.0 '>=15.0.0-dev,<=17.0.0-dev')"
+assert_eq "15.111.0 vs >=15.111.0"                           "yes" "$(sat 15.111.0 '>=15.111.0')"
+assert_eq "15.20.0 vs ~=15.0"                                "yes" "$(sat 15.20.0 '~=15.0')"
+assert_eq "16.1.0 vs ~=15.0"                                 "no"  "$(sat 16.1.0 '~=15.0')"
+assert_eq "unknown requirement never blocks"                 "yes" "$(sat 16.33.0 '')"
+assert_eq "garbage requirement never blocks"                 "yes" "$(sat 16.33.0 'whatever')"
+cat > "${TMP}/pyproject.toml" <<'EOF'
+[project]
+name = "erpnext"
+dependencies = ["frappe-whatever"]
+
+[tool.bench.frappe-dependencies]
+frappe = ">=16.60.0,<17.0.0"
+
+[tool.other]
+frappe = "not this one"
+EOF
+assert_eq "requirement read from pyproject.toml" ">=16.60.0,<17.0.0" "$(apps_pyproject_frappe_req "${TMP}/pyproject.toml")"
+printf '[project]\nname = "x"\n' > "${TMP}/none.toml"
+assert_eq "no requirement → empty" "" "$(apps_pyproject_frappe_req "${TMP}/none.toml")"
+mkdir -p "${TMP}/vb/apps/frappe/frappe"
+printf 'import os\n__version__ = "16.33.0"\n' > "${TMP}/vb/apps/frappe/frappe/__init__.py"
+assert_eq "bench's Frappe version" "16.33.0" "$(apps_bench_frappe_version "${TMP}/vb")"
+assert_eq "only GitHub links are checked remotely" "" "$(apps_remote_frappe_req https://gitlab.com/a/b main)"
+
+echo "== too old Frappe: stop before downloading, offer the update =="
+(
+  BENCH_DIR="${TMP}/vb"; SELECTED_FRAPPE_VERSION=16; NON_INTERACTIVE=0
+  spinner_start() { :; }; spinner_stop() { :; }
+  apps_remote_frappe_req() { case "$1" in *erpnext) echo ">=16.60.0,<17.0.0" ;; *) echo ">=16.0.0" ;; esac; }
+  ui_confirm() { echo "ASKED: $1"; return 0; }
+  _apps_check_frappe_version "https://github.com/frappe/hrms|version-16|hrms"
+  echo "UPDATE_FIRST=${APPS_UPDATE_FIRST}"
+) > "${TMP}/out4" 2>&1
+assert_eq "HR's requirement ERPNext is checked too, and the update is offered" "ASKED: Update this bench's Frappe first, then install the apps?" "$(grep ^ASKED "${TMP}/out4")"
+assert_eq "update planned before installing" "UPDATE_FIRST=1" "$(grep ^UPDATE_FIRST "${TMP}/out4")"
+(
+  BENCH_DIR="${TMP}/vb"; SELECTED_FRAPPE_VERSION=16; NON_INTERACTIVE=1
+  trap 'echo "FATAL=${FATAL:-}"' EXIT
+  spinner_start() { :; }; spinner_stop() { :; }
+  apps_remote_frappe_req() { echo ">=16.60.0,<17.0.0"; }
+  _apps_check_frappe_version "https://github.com/frappe/erpnext|version-16|erpnext"
+  echo "NOT REACHED"
+) > "${TMP}/out5" 2>&1
+assert_eq "scripts stop with a clear message instead of failing part-way" "FATAL=The bench's Frappe 16.33.0 is too old for the chosen apps." "$(grep ^FATAL= "${TMP}/out5")"
+assert_eq "…and never start downloading" "0" "$(grep -c 'NOT REACHED' "${TMP}/out5")"
+(
+  BENCH_DIR="${TMP}/vb"; SELECTED_FRAPPE_VERSION=16
+  spinner_start() { :; }; spinner_stop() { :; }
+  apps_remote_frappe_req() { echo ">=16.0.0,<17.0.0"; }
+  ui_confirm() { echo "ASKED"; }
+  _apps_check_frappe_version "https://github.com/frappe/crm|version-16|crm"
+  echo "UPDATE_FIRST=${APPS_UPDATE_FIRST}"
+) > "${TMP}/out6" 2>&1
+assert_eq "new enough: no question, no update" "UPDATE_FIRST=0" "$(cat "${TMP}/out6")"
+
+echo "== a failed setup is reported as such, and finished next time =="
+(
+  cd "${BENCH_DIR}"
+  FATAL=""
+  _failed_step_log() { printf '%s\n' "Installed frappe-dependency 'frappe' version '16.33.0' does not satisfy required version '>=16.60.0,<17.0.0'. App x might not work"; }
+  apps_bench_frappe_version() { echo 16.33.0; }
+  run_step() { shift 2; [[ "$1" == "_apps_get_app" ]] && { mkdir -p apps/shiny/shiny; return 1; }; "$@"; }
+  APPS_ORDER=()
+  _apps_fetch https://github.com/acme/shiny version-16 shiny 0
+  echo "rc=$?"
+  echo "FATAL=${FATAL}"
+  echo "pending=$(cat .installer-apps-pending 2>/dev/null)"
+) > "${TMP}/out7" 2>&1
+assert_eq "download worked but setup failed: not called a download failure" \
+  "FATAL=shiny needs Frappe >=16.60.0,<17.0.0, but this bench has Frappe 16.33.0. Its build failed." "$(grep ^FATAL= "${TMP}/out7")"
+assert_eq "remembered as half set up" "pending=shiny" "$(grep ^pending= "${TMP}/out7")"
+(
+  cd "${BENCH_DIR}"
+  echo shiny >> sites/apps.txt            # bench had already listed it
+  CALLS=()
+  _apps_bench() { CALLS+=("$*"); }
+  run_step() { shift 2; "$@"; }
+  APPS_ORDER=(); APPS_FETCHED=()
+  _apps_fetch https://github.com/acme/shiny version-16 shiny 0
+  echo "calls=${CALLS[*]}"
+  echo "pending=$(cat .installer-apps-pending 2>/dev/null)"
+) > "${TMP}/out8" 2>&1
+assert_eq "next run finishes it (even though importable and listed)" "calls=setup requirements shiny build --app shiny" "$(grep ^calls= "${TMP}/out8")"
+assert_eq "…and forgets it once done" "pending=" "$(grep ^pending= "${TMP}/out8")"
+
 echo "== the bench is always run through ./with-node, without a terminal =="
 assert_eq "git limited to https, ssh and local repos" "1" "$(grep -c '^APPS_GIT_PROTOCOLS="https:ssh:file"$' lib/apps.sh)"
 assert_eq "bench gets the same git limits" "1" "$(grep -c 'GIT_ALLOW_PROTOCOL="${APPS_GIT_PROTOCOLS}"$' lib/apps.sh)"

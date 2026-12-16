@@ -191,6 +191,25 @@ env_apply_ports() {
     "environment ports" _env_write_ports
 }
 
+# _env_write_db_default — own database instance: make it the bench's default
+# database server (common_site_config db_host/db_port), so a plain
+# `bench new-site NAME` creates the site there, not on the system MariaDB.
+# Run inside the bench.
+_env_write_db_default() {
+  [[ "${DB_MODE}" == "instance" && -n "${DB_INSTANCE_PORT}" ]] || return 0
+  python3 - sites/common_site_config.json "${DB_INSTANCE_PORT}" <<'PYEOF'
+import json, os, sys
+path, port = sys.argv[1], int(sys.argv[2])
+conf = json.load(open(path))
+if conf.get("db_host") != "127.0.0.1" or conf.get("db_port") != port:
+    conf.update(db_host="127.0.0.1", db_port=port)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(conf, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+PYEOF
+}
+
 _env_write_ports() {
   bench set-config -g webserver_port "${WEB_PORT}"
   bench set-config -g socketio_port "${SOCKETIO_PORT}"
@@ -200,6 +219,7 @@ _env_write_ports() {
   # Two benches watching on the same live-reload port: the second `bench
   # watch` dies with EADDRINUSE, and honcho stops its whole `bench start`.
   bench set-config -g file_watcher_port "${WATCHER_PORT}"
+  _env_write_db_default
   bench setup redis
   # `bench setup procfile` has no --yes (it asks before overwriting), and
   # only the web port in the Procfile depends on the environment — socketio

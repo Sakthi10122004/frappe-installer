@@ -110,8 +110,11 @@ to the commit it was built from. See [CHANGELOG.md](CHANGELOG.md) for release no
   glitches, apt locks, stale package lists, missing time-zone data …) are fixed and retried.
 - **Clear failures:** every failure shows where, why and how to fix it.
 - **Production mode:** supervisor + nginx, scheduler, served by domain; HTTPS and firewall (beta).
-- **Secure by default:** verified downloads, MariaDB root never changed, passwords never on the
-  command line or screen, credential files private, network-exposure checks.
+- **You know every password:** the MariaDB root password (set if root had none, so the usual
+  `bench new-site NAME` works) and the site's Administrator password are shown at the end and
+  saved in the bench's private `credentials/` file.
+- **Secure by default:** verified downloads, an existing MariaDB root password is never changed,
+  passwords never on a command line, credential files private (chmod 600), network-exposure checks.
 - **Verification:** 20+ health checks, including an HTTP request to the new site.
 
 ## Requirements
@@ -148,6 +151,7 @@ create-frappe [OPTIONS]        (or ./install-frappe.sh [OPTIONS])
                        owner/repo. Repeat for more apps; use with --path and --site
   --branch BRANCH      Branch for the --add-app just before it
   --list-apps          List the apps you can install by name
+  --new-site [NAME]    Create another site in an existing bench (see below)
   --no-fallback        Fail instead of using the shared MariaDB server when the
                        environment's own database can't be created
   --no-animation       Static output (NO_COLOR=1 also disables colors)
@@ -257,6 +261,46 @@ check runs again. At the end each problem is reported as **Fixed** or **Still th
 upgraded and no data is deleted. In scripts:
 `--non-interactive --repair --path ~/frappe16` (a broken site is then recreated without asking).
 
+## Creating More Sites
+
+Let the installer do it. You pick the bench and type a name; it handles the rest:
+
+```bash
+npx create-frappe@latest --new-site                     # or: ./install-frappe.sh --new-site
+npx create-frappe@latest --new-site shop.local --path ~/frappe16
+```
+
+It's also the **New site** choice when the installer finds Frappe. It takes care of:
+
+- the bench's database: it starts the bench's own database if that's stopped, and makes sure the
+  admin login and root password are known
+- `bench new-site`
+- the `/etc/hosts` entry (local), or nginx (production)
+- the credentials file
+
+At the end it shows the site's URL, the Administrator password and the MariaDB root password, then
+offers to install apps on the new site.
+
+The usual Frappe way works too:
+
+```bash
+cd ~/frappe16/frappe-bench
+bench new-site mysite.local          # asks for the MySQL root password: enter the MariaDB root password
+bench --site mysite.local add-to-hosts
+```
+
+**The MariaDB root password** is shown at the end of the install and saved in
+`<bench>/credentials/<site>.txt` (section "MARIADB ROOT").
+
+- On Debian and Ubuntu, MariaDB's root has no password: it can only log in with `sudo mariadb`. The
+  installer then adds one, which you choose or it generates. It's added next to the `sudo mariadb`
+  login, so that keeps working, and so do the system's own MariaDB tools.
+- If root already has a password, it's never changed. The installer asks you for it, so it can be
+  saved for you.
+- Each environment with its own database (port 3307, 3308, …) has its own root password. That bench's
+  `common_site_config.json` points `bench new-site` at its database automatically.
+- Benches made by older versions get all of this with `--repair`.
+
 ## Installing Apps
 
 Add Frappe apps to a bench you already have:
@@ -281,6 +325,9 @@ Frappe. You pick the bench (when there are several), then the site, then the app
   installer never stops to ask for a password. A custom app runs its own code on your machine and
   in your site, so install only apps you trust.
 
+Before downloading anything, it checks which Frappe each app needs (from the app's
+`pyproject.toml`). If the bench's Frappe is too old (for example, ERPNext `version-16` needs 16.60+),
+it offers to update the bench first: every site is backed up, then `bench update` runs.
 Apps an app needs (its `required_apps`, e.g. HR needs ERPNext) are added first, automatically.
 An app the bench already has isn't downloaded again. One that an earlier run left half set up is
 finished instead of skipped. **The site is backed up before any app is installed.** If an

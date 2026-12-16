@@ -17,8 +17,15 @@
 #   The installer uses, in order: an external server configured via --doctor,
 #   saved credentials in ${MARIADB_ADMIN_CNF}, a root password saved by an
 #   older installer version, or — when `sudo mariadb` works — its own
-#   ${MARIADB_INSTALLER_ADMIN_USER}@localhost account. root's own login is
-#   left exactly as it was.
+#   ${MARIADB_INSTALLER_ADMIN_USER}@localhost account.
+#
+# ROOT PASSWORD (mariadb_root_password_ensure):
+#   so the usual `bench new-site NAME` (which logs in as root and asks for its
+#   password) works, and the user knows every password. When root has no
+#   password (Debian/Ubuntu default: socket login only), one is added — chosen
+#   by the user or generated — next to the socket login, so `sudo mariadb`
+#   and the system's own tools keep working. A password root already has is
+#   never changed: the user is asked for it instead.
 
 # ---- MariaDB version detection ---------------------------------------------
 
@@ -785,6 +792,136 @@ _reset_mariadb_root_to_socket() {
     return 0
   fi
   return 1
+}
+
+# ---- MariaDB root password ----------------------------------------------------
+
+MARIADB_ROOT_PASSWORD=""
+MARIADB_ROOT_CNF=""
+
+# _mariadb_root_password_state ROOT_CMD… — "set" when root@localhost already
+# has a password, "none" when it can only log in through the socket,
+# "unknown" when the grant tables can't be read (ROOT_CMD = how to run
+# mariadb as root through the socket, e.g. sudo mariadb -u root).
+_mariadb_root_password_state() {
+  local json
+  json="$("$@" -N -B -e "SELECT Priv FROM mysql.global_priv WHERE User='root' AND Host='localhost';" 2>/dev/null)" \
+    || { echo unknown; return 0; }
+  [[ -n "${json}" ]] || { echo unknown; return 0; }
+  python3 - "${json}" <<'PYEOF' 2>/dev/null || echo unknown
+import json, sys
+def strings(node):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "authentication_string" and isinstance(v, str):
+                yield v
+            else:
+                yield from strings(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from strings(v)
+# "" and "invalid" mean: no password (MariaDB's own marker for socket-only root).
+print("set" if any(s not in ("", "invalid") for s in strings(json.loads(sys.argv[1]))) else "none")
+PYEOF
+}
+
+# _mariadb_sql_quote TEXT — TEXT as the inside of a '…' SQL string.
+_mariadb_sql_quote() {
+  local v="$1"
+  v="${v//\\/\\\\}"
+  v="${v//\'/\\\'}"
+  printf '%s' "${v}"
+}
+
+# _mariadb_choose_root_password LABEL — the user's choice (typed twice), or a
+# generated one (blank answer, or --non-interactive).
+_mariadb_choose_root_password() {
+  local label="$1" p1 p2 tries=0
+  if [[ "${NON_INTERACTIVE}" -eq 1 ]]; then gen_secret 24; return 0; fi
+  ui_info "MariaDB root has no password on ${label} — set one, so 'bench new-site' can use it." >&2
+  while [[ "${tries}" -lt 3 ]]; do
+    p1="$(ui_ask_password "MariaDB root password (blank = generate a strong one)")"
+    if [[ -z "${p1}" ]]; then gen_secret 24; return 0; fi
+    if [[ "${#p1}" -lt 8 ]]; then
+      ui_warn "At least 8 characters, please." >&2
+      tries=$((tries + 1)); continue
+    fi
+    p2="$(ui_ask_password "Type it again")"
+    if [[ "${p1}" == "${p2}" ]]; then printf '%s\n' "${p1}"; return 0; fi
+    ui_warn "The two didn't match." >&2
+    tries=$((tries + 1))
+  done
+  ui_info "Generating one instead." >&2
+  gen_secret 24
+}
+
+# mariadb_root_password_ensure LABEL CNF HOST PORT ROOT_CMD… — make sure the
+# root password of this MariaDB server is known: saved in CNF (chmod 600) and
+# in MARIADB_ROOT_PASSWORD / MARIADB_ROOT_CNF. Never fails the install: bench
+# itself uses the installer's admin account.
+mariadb_root_password_ensure() {
+  local label="$1" cnf="$2" host="$3" port="$4"
+  shift 4
+  MARIADB_ROOT_PASSWORD=""; MARIADB_ROOT_CNF=""
+
+  if [[ -f "${cnf}" ]] && _mariadb_cnf_works "${cnf}"; then
+    MARIADB_ROOT_CNF="${cnf}"
+    MARIADB_ROOT_PASSWORD="$(mariadb_cnf_get "${cnf}" password)"
+    ui_skip "MariaDB root password for ${label} (saved in ${cnf})"
+    return 0
+  fi
+  # The admin login the user typed in earlier may be root itself.
+  if [[ "${MARIADB_ADMIN_USER}" == "root" && -n "${MARIADB_ADMIN_PASSWORD}" && -z "${host}" ]]; then
+    mariadb_cnf_write "${cnf}" root "${MARIADB_ADMIN_PASSWORD}" >/dev/null
+    MARIADB_ROOT_CNF="${cnf}"; MARIADB_ROOT_PASSWORD="${MARIADB_ADMIN_PASSWORD}"
+    return 0
+  fi
+
+  local state tmp pass tries
+  state="$(_mariadb_root_password_state "$@")"
+  case "${state}" in
+    none)
+      pass="$(_mariadb_choose_root_password "${label}")"
+      # A password next to the socket login: `sudo mariadb` keeps working.
+      if ! printf '%s\n' \
+          "ALTER USER 'root'@'localhost' IDENTIFIED VIA unix_socket OR mysql_native_password USING PASSWORD('$(_mariadb_sql_quote "${pass}")');" \
+          "FLUSH PRIVILEGES;" | "$@" >> "${LOG_FILE}" 2>&1; then
+        ui_warn "Could not set the MariaDB root password on ${label} (see the log). bench new-site still works with --db-root-username ${MARIADB_ADMIN_USER}."
+        return 0
+      fi
+      mariadb_cnf_write "${cnf}" root "${pass}" "${host}" "${port}" >/dev/null
+      if ! _mariadb_cnf_works "${cnf}"; then
+        ui_warn "The MariaDB root password was set on ${label}, but logging in with it failed (see the log)."
+        return 0
+      fi
+      MARIADB_ROOT_CNF="${cnf}"; MARIADB_ROOT_PASSWORD="${pass}"
+      ui_ok "MariaDB root password set on ${label} (sudo mariadb still works too) — saved in ${cnf}"
+      ;;
+    set)
+      if [[ "${NON_INTERACTIVE}" -eq 1 ]]; then
+        ui_info "MariaDB root on ${label} already has a password of its own — left as it is."
+        return 0
+      fi
+      ui_info "MariaDB root on ${label} already has a password (it is not changed)."
+      for tries in 1 2 3; do
+        pass="$(ui_ask_password "Enter it, so it can be saved for you (blank to skip)")"
+        [[ -n "${pass}" ]] || return 0
+        tmp="$(mariadb_cnf_write "${cnf}.tmp" root "${pass}" "${host}" "${port}")"
+        if _mariadb_cnf_works "${tmp}"; then
+          mv -f "${tmp}" "${cnf}"
+          MARIADB_ROOT_CNF="${cnf}"; MARIADB_ROOT_PASSWORD="${pass}"
+          ui_ok "MariaDB root password verified and saved in ${cnf}"
+          return 0
+        fi
+        rm -f "${tmp}"
+        ui_warn "That password didn't work."
+      done
+      ;;
+    *)
+      log_only "MariaDB root password state on ${label}: unknown (grant tables not readable)"
+      ;;
+  esac
+  return 0
 }
 
 # ---- Execute SQL with the admin account -------------------------------------

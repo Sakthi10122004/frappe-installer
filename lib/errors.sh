@@ -152,6 +152,9 @@ failure_hints() {
     _hint "Administrator rights are needed. Use an account that can run sudo, then re-run."
   fi
 
+  if _has "needs Frappe .*but this bench has Frappe"; then
+    _hint "Update the bench's Frappe first (backs up every site, then bench update): ${INSTALLER_RERUN} --action update --path <the bench's folder>, then add the app again."
+  fi
   if [[ "${#FAIL_HINTS[@]}" -eq 0 ]]; then
     FAIL_HINTS+=("Read the step output below — the last lines usually name the cause.")
     FAIL_HINTS+=("Network glitches are common: re-running often just works, and it resumes here.")

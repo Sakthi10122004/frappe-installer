@@ -422,12 +422,33 @@ print_final_output() {
   fi
 
   # Administrator credentials
+  # Passwords are shown to the person running the installer, once. Not in
+  # --non-interactive runs, whose output usually ends up in CI or deploy
+  # logs; there the chmod-600 credentials file has them.
+  local show=1
+  [[ "${NON_INTERACTIVE}" -eq 1 ]] && show=0
   ui_summary_header "ADMINISTRATOR"
   ui_line "  Username: Administrator"
-  # Not printed: terminal scrollback, screen sharing and recordings outlive
-  # the install. It is in the chmod-600 credentials file.
-  ui_line "  Password: saved in ${CREDENTIALS_FILE}"
-  ui_line "  ${C_DIM}View it with: cat \"${CREDENTIALS_FILE}\"${C_RESET}"
+  if [[ "${show}" -eq 1 && -n "${ADMIN_PASSWORD}" ]]; then
+    ui_line "  Password: ${C_BOLD}${ADMIN_PASSWORD}${C_RESET}"
+  else
+    ui_line "  Password: saved in ${CREDENTIALS_FILE}"
+  fi
+
+  ui_summary_header "MARIADB ROOT  (bench new-site asks for this)"
+  ui_line "  Username: root"
+  if [[ -n "${MARIADB_ROOT_PASSWORD}" ]]; then
+    if [[ "${show}" -eq 1 ]]; then
+      ui_line "  Password: ${C_BOLD}${MARIADB_ROOT_PASSWORD}${C_RESET}"
+    else
+      ui_line "  Password: saved in ${CREDENTIALS_FILE}"
+    fi
+    ui_line "  New site: cd \"${BENCH_DIR}\" && bench new-site NEW_SITE_NAME"
+  else
+    ui_line "  Password: root has its own password (not changed by the installer)"
+    ui_line "  New site: bench new-site NEW_SITE_NAME --db-root-username ${MARIADB_ADMIN_USER}  (password in ${CREDENTIALS_FILE})"
+  fi
+  ui_line "  ${C_DIM}All passwords are also in: ${CREDENTIALS_FILE}${C_RESET}"
 
   # Database credentials
   ui_summary_header "DATABASE"
@@ -436,7 +457,7 @@ print_final_output() {
   elif [[ -n "${DB_HOST}" ]]; then
     ui_line "  MariaDB Server: ${DB_HOST}:${DB_PORT:-3306} (external)"
   else
-    ui_line "  MariaDB Root: unchanged (use: sudo mariadb -u root)"
+    ui_line "  MariaDB Server: this machine's MariaDB (root also works with: sudo mariadb)"
   fi
   ui_line "  MariaDB Admin: ${MARIADB_ADMIN_USER} (password in credentials file)"
   ui_line "  Frappe DB User: ${FRAPPE_DB_USER}"

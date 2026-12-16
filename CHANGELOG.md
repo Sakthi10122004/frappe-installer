@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Create another site with one command:** `--new-site [NAME]`, and **New site** in the "Frappe
+  found" menu. You pick the bench and type a name. The installer then takes care of the database
+  (it starts the bench's own database if that's stopped), the admin login and root password,
+  `bench new-site`, the hosts entry (or nginx in production) and the credentials file. It shows
+  every password at the end, then offers to install apps on the site. CI runs it on a fresh
+  machine (`tests/test-newsite.sh` for unit tests).
+- **You know the MariaDB root password, so the usual `bench new-site NAME` works.** Before, root
+  kept its Debian/Ubuntu socket-only login, so the password bench asks for didn't exist.
+  - When root has no password, the installer adds one, which you choose or it generates. It's added
+    next to the socket login (`IDENTIFIED VIA unix_socket OR mysql_native_password`), so `sudo mariadb`
+    and the system's MariaDB tools keep working.
+  - A password root already has is never changed: you're asked for it, so it can be saved.
+  - Each private database instance gets its own root password.
+  - The password is saved in a chmod-600 file (`~/.frappe-installer/mariadb-root.cnf` or
+    `envs/<id>/db-root.cnf`) and in the bench's credentials file.
+  - The final screen shows the root and Administrator passwords, with the exact `bench new-site`
+    command. `--non-interactive` runs only point to the file, since their output often ends up in
+    CI or deploy logs.
+- Benches with their own database get `db_host`/`db_port` in `common_site_config.json`, so a plain
+  `bench new-site` creates the site in that database, not the system MariaDB.
+- CI creates a second site the usual way (root password only) on Ubuntu 24.04/Frappe 16 and
+  Debian 12/Frappe 15, and checks that root's `sudo mariadb` login still works. Unit tests are in
+  `tests/test-mariadb-root.sh`.
+
+### Fixed
+
+- **Installing an app on a bench whose Frappe is too old failed half-way.** For example, ERPNext
+  `version-16` now needs Frappe ≥ 16.60, and a bench on 16.33 failed while building ERPNext's assets.
+  bench only warns about this, then carries on.
+  - The installer now reads each app's Frappe requirement from GitHub before downloading anything
+    (including the apps it needs, like ERPNext for HR).
+  - When the bench's Frappe is too old, it offers to update it first: every site is backed up, then
+    `bench update` runs. In scripts it stops with the command to run.
+- The app failure screen named a download error when the download had worked and setting the app up
+  had failed. It also showed install stages ("Existing environment detection", "continues from this
+  step") that don't apply to apps. It now says what actually failed, names the bench and site, and
+  says how to rerun.
+- An app whose setup failed after downloading is remembered, and the next run finishes it
+  (`bench setup requirements` + build). Before, the next run took it for ready, because bench had
+  already listed it in `sites/apps.txt`.
+- `update_bench` and `backup_all_sites` now stop on a failed step even when called from the app
+  installer, where bash doesn't stop on errors by itself.
+
 ## 1.0.0 — 2026-12-15
 
 ### Added
