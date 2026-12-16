@@ -95,31 +95,18 @@ prompt_admin_password() {
   ui_line "  Username: Administrator"
   ui_blank
 
-  while true; do
-    local pass1 pass2
-    pass1="$(ui_ask_password "Administrator password (leave blank to auto-generate)")"
-
-    if [[ -z "${pass1}" ]]; then
-      ADMIN_PASSWORD="$(gen_secret 20)"
-      ui_ok "Administrator password auto-generated"
-      return 0
-    fi
-
-    if [[ "${#pass1}" -lt 8 ]]; then
-      ui_fail "Password must be at least 8 characters."
-      continue
-    fi
-
-    pass2="$(ui_ask_password "Confirm password")"
-    if [[ "${pass1}" != "${pass2}" ]]; then
-      ui_fail "Passwords do not match."
-      continue
-    fi
-
-    ADMIN_PASSWORD="${pass1}"
-    ui_ok "Administrator password set"
-    return 0
+  local pass=""
+  while ! pass="$(ui_ask_new_password "Administrator password" 8 1)"; do
+    :                                   # Esc: ask again (there's nothing to go back to)
   done
+  if [[ -z "${pass}" ]]; then
+    ADMIN_PASSWORD="$(gen_secret 20)"
+    ui_ok "Administrator password generated — shown at the end and saved in the credentials file"
+  else
+    ADMIN_PASSWORD="${pass}"
+    ui_ok "Administrator password set"
+  fi
+  return 0
 }
 
 # ---- Verify site database connection ----------------------------------------

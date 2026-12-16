@@ -833,26 +833,35 @@ _mariadb_sql_quote() {
   printf '%s' "${v}"
 }
 
-# _mariadb_choose_root_password LABEL — the user's choice (typed twice), or a
-# generated one (blank answer, or --non-interactive).
+# _mariadb_choose_root_password LABEL — explain, then let the user generate,
+# choose (live-checked, typed twice) or skip. Prints "generated PASSWORD" or
+# "chosen PASSWORD"; nothing for "skip". --non-interactive: generated. All UI
+# goes to stderr.
 _mariadb_choose_root_password() {
-  local label="$1" p1 p2 tries=0
-  if [[ "${NON_INTERACTIVE}" -eq 1 ]]; then gen_secret 24; return 0; fi
-  ui_info "MariaDB root has no password on ${label} — set one, so 'bench new-site' can use it." >&2
-  while [[ "${tries}" -lt 3 ]]; do
-    p1="$(ui_ask_password "MariaDB root password (blank = generate a strong one)")"
-    if [[ -z "${p1}" ]]; then gen_secret 24; return 0; fi
-    if [[ "${#p1}" -lt 8 ]]; then
-      ui_warn "At least 8 characters, please." >&2
-      tries=$((tries + 1)); continue
-    fi
-    p2="$(ui_ask_password "Type it again")"
-    if [[ "${p1}" == "${p2}" ]]; then printf '%s\n' "${p1}"; return 0; fi
-    ui_warn "The two didn't match." >&2
-    tries=$((tries + 1))
+  local label="$1" choice pass
+  if [[ "${NON_INTERACTIVE}" -eq 1 ]]; then echo "generated $(gen_secret 24)"; return 0; fi
+  {
+    ui_blank
+    ui_line "  ${C_BOLD}MariaDB root password${C_RESET} ${C_DIM}— ${label}${C_RESET}"
+    ui_line "  ${C_DIM}Right now root can only log in with 'sudo mariadb', so the password that${C_RESET}"
+    ui_line "  ${C_DIM}'bench new-site' asks for doesn't exist yet. One is added next to that login:${C_RESET}"
+    ui_line "  ${C_DIM}'sudo mariadb' keeps working, nothing else on the server changes.${C_RESET}"
+  } >&2
+  while true; do
+    choice="$(ui_select "Root password for ${label}" 1 \
+      "Generate one|24 random characters|Shown to you right away|Saved in a private file" \
+      "Choose my own|At least 8 characters|Live strength check|Typed twice" \
+      "Skip for now|root stays sudo-only|bench new-site then needs|--db-root-username")"
+    case "${choice}" in
+      1) echo "generated $(gen_secret 24)"; return 0 ;;
+      2)
+        if pass="$(ui_ask_new_password "New MariaDB root password" 8 0)"; then
+          [[ -n "${pass}" ]] && { printf 'chosen %s\n' "${pass}"; return 0; }
+        fi
+        ui_info "Back to the choices." >&2 ;;
+      *) return 0 ;;
+    esac
   done
-  ui_info "Generating one instead." >&2
-  gen_secret 24
 }
 
 # mariadb_root_password_ensure LABEL CNF HOST PORT ROOT_CMD… — make sure the
@@ -881,7 +890,14 @@ mariadb_root_password_ensure() {
   state="$(_mariadb_root_password_state "$@")"
   case "${state}" in
     none)
-      pass="$(_mariadb_choose_root_password "${label}")"
+      local chosen_by_user=0 picked
+      picked="$(_mariadb_choose_root_password "${label}")"
+      if [[ -z "${picked}" ]]; then
+        ui_info "MariaDB root password skipped — set it any time with: ${INSTALLER_RERUN} --repair"
+        return 0
+      fi
+      [[ "${picked}" == chosen\ * ]] && chosen_by_user=1
+      pass="${picked#* }"
       # A password next to the socket login: `sudo mariadb` keeps working.
       if ! printf '%s\n' \
           "ALTER USER 'root'@'localhost' IDENTIFIED VIA unix_socket OR mysql_native_password USING PASSWORD('$(_mariadb_sql_quote "${pass}")');" \
@@ -895,7 +911,24 @@ mariadb_root_password_ensure() {
         return 0
       fi
       MARIADB_ROOT_CNF="${cnf}"; MARIADB_ROOT_PASSWORD="${pass}"
-      ui_ok "MariaDB root password set on ${label} (sudo mariadb still works too) — saved in ${cnf}"
+      ui_ok "MariaDB root password set on ${label} — logging in with it works"
+      if "$@" -e "SELECT 1;" >/dev/null 2>&1; then
+        ui_ok "sudo mariadb still works"
+      fi
+      if [[ "${NON_INTERACTIVE}" -ne 1 ]]; then
+        local -a box=("${C_BOLD}MariaDB root${C_RESET} ${C_DIM}— ${label}${C_RESET}" ""
+          "  ${C_DIM}User      ${C_RESET} root")
+        if [[ "${chosen_by_user}" -eq 1 ]]; then
+          box+=("  ${C_DIM}Password  ${C_RESET} the one you chose")
+        else
+          box+=("  ${C_DIM}Password  ${C_RESET} ${C_BOLD}${pass}${C_RESET}")
+        fi
+        box+=("  ${C_DIM}Saved in  ${C_RESET} ${cnf} ${C_DIM}(only you can read it)${C_RESET}"
+          "  ${C_DIM}Use it    ${C_RESET} bench new-site NAME ${C_DIM}→ \"MySQL root password\"${C_RESET}"
+          "  ${C_DIM}Console   ${C_RESET} mariadb -u root -p${host:+ -h ${host} -P ${port}}"
+          "" "  ${C_DIM}It's shown again at the end and kept in the bench's credentials file.${C_RESET}")
+        ui_box "${C_CYAN}" "${box[@]}"
+      fi
       ;;
     set)
       if [[ "${NON_INTERACTIVE}" -eq 1 ]]; then

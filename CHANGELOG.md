@@ -28,6 +28,17 @@
   Debian 12/Frappe 15, and checks that root's `sudo mariadb` login still works. Unit tests are in
   `tests/test-mariadb-root.sh`.
 
+- **Password prompts you can follow:**
+  - Live feedback on the line you type in: a dot per character, an `n/8` counter, and a strength
+    rating with the exact tip ("add symbols", "12+ characters makes it strong").
+  - A live ✔ matches / ✘ doesn't match on the confirmation. A mismatch only asks for the
+    confirmation again; Esc starts over and Ctrl+U clears.
+  - For the MariaDB root password: a short explanation, then **Generate one / Choose my own / Skip
+    for now**. It is never generated without asking.
+  - A generated root password is shown at once in a box (with where it's saved and how to use it),
+    together with a check that `sudo mariadb` still works. The final green box shows the
+    Administrator and root passwords.
+
 ### Fixed
 
 - **Installing an app on a bench whose Frappe is too old failed half-way.** For example, ERPNext

@@ -569,6 +569,139 @@ ui_ask_password() {
   echo "${password}"
 }
 
+# ui_password_strength PASSWORD — weak | fair | strong.
+ui_password_strength() {
+  local p="$1" score=0
+  [[ "${p}" =~ [a-z] ]] && score=$((score + 1))
+  [[ "${p}" =~ [A-Z] ]] && score=$((score + 1))
+  [[ "${p}" =~ [0-9] ]] && score=$((score + 1))
+  [[ "${p}" =~ [^a-zA-Z0-9] ]] && score=$((score + 1))
+  [[ "${#p}" -ge 12 ]] && score=$((score + 1))
+  [[ "${#p}" -ge 16 ]] && score=$((score + 1))
+  if [[ "${score}" -ge 5 ]]; then echo strong
+  elif [[ "${score}" -ge 3 ]]; then echo fair
+  else echo weak; fi
+}
+
+# _ui_password_tip PASSWORD — what would make it stronger, in a few words.
+_ui_password_tip() {
+  local p="$1"
+  local -a missing=()
+  [[ "${p}" =~ [A-Z] ]] || missing+=("capitals")
+  [[ "${p}" =~ [0-9] ]] || missing+=("digits")
+  [[ "${p}" =~ [^a-zA-Z0-9] ]] || missing+=("symbols")
+  if [[ "${#missing[@]}" -gt 0 ]]; then
+    local list="${missing[*]}"
+    echo "add ${list// /, }"
+  elif [[ "${#p}" -lt 12 ]]; then
+    echo "12+ characters makes it strong"
+  else
+    echo "a few more characters makes it strong"
+  fi
+}
+
+# _ui_live_secret PROMPT MIN MATCH ALLOW_EMPTY — read a secret one key at a
+# time, with live feedback on the same line: a dot per character, then
+#   MIN > 0:  "5/8 characters" until long enough, then "✔ 9 characters · strong"
+#   MATCH:    "✔ matches" / "✘ doesn't match" while typing the confirmation
+# Enter accepts (refused, with a red hint, while too short or not matching);
+# Esc returns 1 (go back); Ctrl+U clears. Prints the secret on stdout.
+_ui_live_secret() {
+  local prompt="$1" min="$2" match="$3" allow_empty="$4"
+  local secret="" key rest status hint="" dots
+  tput civis >&2 2>/dev/null || true
+  while true; do
+    dots="${secret//?/•}"
+    if [[ -n "${match}" ]]; then
+      if [[ -z "${secret}" ]]; then status="${C_DIM}type the same password again${C_RESET}"
+      elif [[ "${secret}" == "${match}" ]]; then status="${C_GREEN}✔ matches${C_RESET}"
+      elif [[ "${match}" == "${secret}"* ]]; then status="${C_DIM}…${C_RESET}"
+      else status="${C_RED}✘ doesn't match${C_RESET}"; fi
+    elif [[ -z "${secret}" ]]; then
+      status="${C_DIM}$([[ "${allow_empty}" -eq 1 ]] && echo "Enter on empty = generate a strong one" || echo "at least ${min} characters")${C_RESET}"
+    elif [[ "${#secret}" -lt "${min}" ]]; then
+      status="${C_YELLOW}${#secret}/${min} characters${C_RESET}"
+    else
+      local st tip; st="$(ui_password_strength "${secret}")"
+      tip="$(_ui_password_tip "${secret}")"
+      case "${st}" in
+        strong) status="${C_GREEN}✔ ${#secret} characters · strong${C_RESET}" ;;
+        *)      status="${C_GREEN}✔ ${#secret} characters${C_RESET} ${C_YELLOW}· ${st} — ${tip}${C_RESET}" ;;
+      esac
+    fi
+    printf '\r\033[K  %s?%s %s%s%s %s›%s %s  %s%s' "${C_CYAN}" "${C_RESET}" "${C_BOLD}" "${prompt}" "${C_RESET}" \
+      "${C_CYAN}" "${C_RESET}" "${dots}" "${status}" "${hint}" >&2
+    hint=""
+    IFS= read -rsn1 key || { key=""; }
+    case "${key}" in
+      "")                                   # Enter
+        if [[ -z "${secret}" && "${allow_empty}" -eq 1 ]]; then break; fi
+        if [[ -n "${match}" ]]; then
+          [[ "${secret}" == "${match}" ]] && break
+          hint="  ${C_RED}← doesn't match yet (Esc: start over)${C_RESET}"
+        elif [[ "${#secret}" -ge "${min}" && -n "${secret}" ]]; then
+          break
+        else
+          hint="  ${C_RED}← too short${C_RESET}"
+        fi ;;
+      $'\x1b')
+        IFS= read -rsn2 -t 0.03 rest || rest=""
+        if [[ -z "${rest}" ]]; then         # a lone Esc: go back
+          printf '\r\033[K' >&2; tput cnorm >&2 2>/dev/null || true
+          return 1
+        fi ;;                               # arrow keys: ignored
+      $'\x7f'|$'\b') secret="${secret%?}" ;;
+      $'\x15') secret="" ;;                  # Ctrl+U
+      [[:print:]]) secret+="${key}" ;;
+    esac
+  done
+  local summary
+  if [[ -z "${secret}" ]]; then summary="(generate one)"
+  elif [[ -n "${match}" ]]; then summary="✔ matches"
+  else summary="✔ set ($(ui_password_strength "${secret}"))"; fi
+  printf '\r\033[K  %s✔%s %s %s·%s %s%s%s\n' "${C_GREEN}" "${C_RESET}" "${prompt}" \
+    "${C_DIM}" "${C_RESET}" "${C_CYAN}" "${summary}" "${C_RESET}" >&2
+  tput cnorm >&2 2>/dev/null || true
+  printf '%s\n' "${secret}"
+}
+
+# ui_ask_new_password PROMPT [MIN=8] [ALLOW_EMPTY=0] — a new password, typed
+# twice. Prints it, or nothing when ALLOW_EMPTY and Enter on empty ("generate
+# one"). Returns 1 when the user pressed Esc on the first field (go back).
+# A mismatch only asks for the confirmation again.
+ui_ask_new_password() {
+  local prompt="$1" min="${2:-8}" allow_empty="${3:-0}" p1 p2
+  if [[ "${NON_INTERACTIVE}" -eq 1 ]]; then echo ""; return 0; fi
+
+  if ! _ui_rich_prompts; then
+    # No live line: explain each refusal plainly.
+    while true; do
+      p1="$(ui_ask_password "${prompt}")"
+      if [[ -z "${p1}" ]]; then
+        [[ "${allow_empty}" -eq 1 ]] && { echo ""; return 0; }
+        ui_warn "Nothing typed — at least ${min} characters, please." >&2; continue
+      fi
+      if [[ "${#p1}" -lt "${min}" ]]; then
+        ui_warn "That was ${#p1} characters — at least ${min}, please." >&2; continue
+      fi
+      p2="$(ui_ask_password "Type it again")"
+      [[ "${p1}" == "${p2}" ]] && { printf '%s\n' "${p1}"; return 0; }
+      ui_warn "The two didn't match — let's try again." >&2
+    done
+  fi
+
+  while true; do
+    p1="$(_ui_live_secret "${prompt}" "${min}" "" "${allow_empty}")" || return 1
+    [[ -z "${p1}" ]] && { echo ""; return 0; }
+    while true; do
+      if p2="$(_ui_live_secret "Type it again" 0 "${p1}" 0)"; then
+        printf '%s\n' "${p1}"; return 0
+      fi
+      break                                  # Esc on the confirmation: start over
+    done
+  done
+}
+
 # ui_confirm PROMPT [DEFAULT=1] — ask yes/no, return 0=yes, 1=no.
 # DEFAULT is the answer used for an empty reply (and in non-interactive
 # mode), as a return code: 0 = default yes, 1 = default no.
@@ -1119,7 +1252,14 @@ ui_success_banner() {
   fi
   lines+=("" "${C_BOLD}START USING IT${C_RESET}")
   [[ -n "${url}" ]] && lines+=("  ${C_DIM}Open   ${C_RESET} ${C_BOLD}${C_CYAN}${url}${C_RESET}")
-  lines+=("  ${C_DIM}Login  ${C_RESET} Administrator ${C_DIM}· password in the credentials file below${C_RESET}")
+  if [[ "${NON_INTERACTIVE}" -ne 1 && -n "${ADMIN_PASSWORD:-}" ]]; then
+    lines+=("  ${C_DIM}Login  ${C_RESET} Administrator ${C_DIM}·${C_RESET} ${C_BOLD}${ADMIN_PASSWORD}${C_RESET}")
+  else
+    lines+=("  ${C_DIM}Login  ${C_RESET} Administrator ${C_DIM}· password in the credentials file below${C_RESET}")
+  fi
+  if [[ "${NON_INTERACTIVE}" -ne 1 && -n "${MARIADB_ROOT_PASSWORD:-}" ]]; then
+    lines+=("  ${C_DIM}DB root${C_RESET} root ${C_DIM}·${C_RESET} ${C_BOLD}${MARIADB_ROOT_PASSWORD}${C_RESET} ${C_DIM}(bench new-site asks for it)${C_RESET}")
+  fi
   [[ -n "${start}" ]] && lines+=("  ${C_DIM}Run    ${C_RESET} ${start}")
   lines+=("  ${C_DIM}Took   ${C_RESET} ${took}" "")
 

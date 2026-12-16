@@ -9,6 +9,7 @@
 # the "root through the socket" command is a stub.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+exec </dev/null   # never wait on a terminal: every answer comes from a stub
 
 PASS=0; FAIL=0
 assert_eq() {
@@ -95,15 +96,38 @@ NON_INTERACTIVE=1
 
 echo "== choosing a password =="
 NON_INTERACTIVE=0
-# Each prompt runs in its own subshell: keep the answer counter in a file.
-answer() { local n; n="$(cat "${TMP}/n")"; echo $((n + 1)) > "${TMP}/n"; sed -n "$((n + 1))p" "${TMP}/answers"; }
-ui_ask_password() { answer; }
-printf '%s\n' short long-enough-1 long-enough-1 > "${TMP}/answers"; echo 0 > "${TMP}/n"
-assert_eq "too short refused, then typed twice" "long-enough-1" "$(_mariadb_choose_root_password x 2>/dev/null)"
-printf '%s\n' long-enough-1 different-one long-enough-2 long-enough-2 > "${TMP}/answers"; echo 0 > "${TMP}/n"
-assert_eq "mismatch asks again" "long-enough-2" "$(_mariadb_choose_root_password x 2>/dev/null)"
+ui_blank() { :; }
+ui_select() { cat "${TMP}/pick"; }
+ui_ask_new_password() { cat "${TMP}/typed"; }
+echo 1 > "${TMP}/pick"
+assert_eq "generate (recommended)" "generated Gen3rated'pa\\ss" "$(_mariadb_choose_root_password x 2>/dev/null)"
+echo 2 > "${TMP}/pick"; echo "my-own-Passw0rd" > "${TMP}/typed"
+assert_eq "choose my own" "chosen my-own-Passw0rd" "$(_mariadb_choose_root_password x 2>/dev/null)"
+echo 3 > "${TMP}/pick"
+assert_eq "skip → nothing" "" "$(_mariadb_choose_root_password x 2>/dev/null)"
+NON_INTERACTIVE=1
+assert_eq "scripts: generated" "generated Gen3rated'pa\\ss" "$(_mariadb_choose_root_password x 2>/dev/null)"
+
+echo "== skipping leaves root untouched =="
+PRIV_JSON='{"plugin":"unix_socket","authentication_string":""}'
+NON_INTERACTIVE=0; echo 3 > "${TMP}/pick"; rm -f "${TMP}/sql" "${TMP}/skip.cnf"
+_mariadb_cnf_works() { [[ -f "$1" ]]; }
+mariadb_root_password_ensure "skip server" "${TMP}/skip.cnf" "" "" fake_root
+assert_eq "no ALTER USER" "no" "$([[ -s "${TMP}/sql" ]] && echo yes || echo no)"
+assert_eq "nothing saved" "no" "$([[ -f "${TMP}/skip.cnf" ]] && echo yes || echo no)"
+NON_INTERACTIVE=1
+
+echo "== live password input (no terminal: plain, explained) =="
+source lib/ui.sh
+UI_COLOR_DEPTH=none; NON_INTERACTIVE=0
+ui_ask_password() { local n; n="$(cat "${TMP}/n")"; echo $((n + 1)) > "${TMP}/n"; sed -n "$((n + 1))p" "${TMP}/answers"; }
+printf '%s\n' abc long-enough-1 typo-here long-enough-1 long-enough-1 > "${TMP}/answers"; echo 0 > "${TMP}/n"
+assert_eq "too short, then a mismatch: asked again, never auto-generated" "long-enough-1" "$(ui_ask_new_password "New" 8 0 2>/dev/null)"
 printf '\n' > "${TMP}/answers"; echo 0 > "${TMP}/n"
-assert_eq "blank → generated" "Gen3rated'pa\\ss" "$(_mariadb_choose_root_password x 2>/dev/null)"
+assert_eq "blank allowed when it means 'generate'" "" "$(ui_ask_new_password "New" 8 1 2>/dev/null)"
+assert_eq "strength: weak"   "weak"   "$(ui_password_strength abcdefgh)"
+assert_eq "strength: fair"   "fair"   "$(ui_password_strength Abcdefgh1)"
+assert_eq "strength: strong" "strong" "$(ui_password_strength 'Abcdefgh1234!xyz')"
 NON_INTERACTIVE=1
 
 echo ""
